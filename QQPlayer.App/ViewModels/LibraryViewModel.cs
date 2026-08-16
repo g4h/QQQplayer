@@ -113,14 +113,16 @@ public partial class LibraryViewModel : ObservableObject
         List<string> subDirs;
         List<LibraryItem> items;
 
+        string? breadcrumb;
+        bool canGoUp;
         if (string.IsNullOrEmpty(dir))
         {
             // Root: show the current library's folders as directories, no files.
             var folders = await _library.GetFoldersAsync(libId);
             subDirs = folders.Where(f => f.IsActive).Select(f => f.Path).ToList();
             items = new List<LibraryItem>();
-            Breadcrumb = "媒体库";
-            CanGoUp = false;
+            breadcrumb = "媒体库";
+            canGoUp = false;
         }
         else
         {
@@ -128,8 +130,8 @@ public partial class LibraryViewModel : ObservableObject
                 ? Directory.EnumerateDirectories(dir).OrderBy(x => x).ToList()
                 : new List<string>();
             items = await _library.GetLibraryItemsInDirectoryAsync(dir);
-            Breadcrumb = dir;
-            CanGoUp = true;
+            breadcrumb = dir;
+            canGoUp = true;
         }
 
         _dispatcher.TryEnqueue(() =>
@@ -139,6 +141,11 @@ public partial class LibraryViewModel : ObservableObject
             SubDirectories.Clear();
             foreach (var d in subDirs)
                 SubDirectories.Add(new DirectoryEntry(d, System.IO.Path.GetFileName(d.TrimEnd('\\', '/'))));
+
+            // Update breadcrumb after folders so the view's visibility check sees the
+            // populated SubDirectories collection.
+            Breadcrumb = breadcrumb;
+            CanGoUp = canGoUp;
 
             var incoming = items.ToDictionary(i => i.MediaId);
             for (var i = Items.Count - 1; i >= 0; i--)
