@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="QQPlayer.App.Controls.PosterCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Width="200"
+    Height="290"
+    CornerRadius="10"
+    PointerEntered="OnPointerEntered"
+    PointerExited="OnPointerExited">
+
+    <Border
+        x:Name="CardBorder"
+        Background="{StaticResource CardBackgroundBrush}"
+        CornerRadius="10"
+        BorderBrush="#33FFFFFF"
+        BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Thumbnail / placeholder -->
+            <Grid>
+                <Image
+                    x:Name="ThumbnailImage"
+                    Stretch="UniformToFill"
+                    IsTapEnabled="False" />
+                <Grid x:Name="Placeholder" Background="#FF2A2A2A">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="36" Foreground="#66888888" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Duration badge -->
+                <Border
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Margin="0,0,8,8"
+                    Background="#CC000000" CornerRadius="6" Padding="6,2">
+                    <TextBlock Text="{Binding DurationText}" FontSize="11" Foreground="White" />
+                </Border>
+
+                <!-- Playing indicator -->
+                <Border
+                    x:Name="PlayingBadge"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Margin="8,8,0,0"
+                    Background="{StaticResource AccentBrush}" CornerRadius="10" Padding="8,3"
+                    Visibility="Collapsed">
+                    <TextBlock Text="播放中" FontSize="10" Foreground="White" />
+                </Border>
+            </Grid>
+
+            <!-- Title + progress -->
+            <StackPanel Grid.Row="1" Padding="10,8" Spacing="4">
+                <TextBlock
+                    Text="{Binding Title}"
+                    FontSize="13"
+                    FontWeight="SemiBold"
+                    TextTrimming="CharacterEllipsis"
+                    MaxLines="2" />
+                <ProgressBar
+                    x:Name="Progress"
+                    Height="3"
+                    Maximum="1"
+                    Value="{Binding ProgressFraction}"
+                    Visibility="Collapsed"
+                    Foreground="{StaticResource AccentBrush}"
+                    Background="#33FFFFFF" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

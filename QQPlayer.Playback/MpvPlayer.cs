@@ -1,0 +1,255 @@
+using Microsoft.Extensions.Logging;
+using QQPlayer.Playback.Interop;
+
+namespace QQPlayer.Playback;
+
+public enum PlaybackState
+{
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    Ended,
+    Failed
+}
+
+/// <summary>High-level libmpv player: HWND-embedded video, playback control, position events.</summary>
+public sealed class MpvPlayer : IDisposable
+{
+    private readonly MpvInstance _mpv;
+    private readonly ILogger? _logger;
+    private ulong _obsTimePos, _obsDuration, _obsPause;
+    private PlaybackState _state = PlaybackState.Idle;
+    private double? _pendingSeek;
+
+    public PlaybackState State => _state;
+
+    public event Action<PlaybackState>? StateChanged;
+    public event Action<double>? PositionChanged;
+    public event Action<double>? DurationChanged;
+    public event Action<bool>? PauseChanged;
+    public event Action? VideoReconfig;
+    public event Action<PlaybackEndedReason>? PlaybackEnded;
+    public event Action<string>? LoadFailed;
+
+    public MpvPlayer(MpvInstance mpv, ILogger? logger = null)
+    {
+        _mpv = mpv;
+        _logger = logger;
+    }
+
+    /// <summary>Applies the base playback options before the mpv instance is initialized.</summary>
+    public void ApplyBaseOptions()
+    {
+        // Presentation: GPU next-gen VO on D3D11, rendered into the window provided via wid.
+        _mpv.SetOption("vo", "gpu-next");
+        _mpv.SetOption("gpu-api", "d3d11");
+        // We own the UI: no mpv OSD, no built-in bindings.
+        _mpv.SetOption("osc", "no");
+        _mpv.SetOption("osd-level", "0");
+        _mpv.SetOption("input-default-bindings", "no");
+        _mpv.SetOption("input-vo-keyboard", "no");
+        _mpv.SetOption("keep-open", "yes");
+        _mpv.SetOption("save-position-on-quit", "no");
+        _mpv.SetOption("terminal", "no");
+        // External subtitle auto-loading (fuzzy match) + audio language defaults.
+        _mpv.SetOption("sub-auto", "fuzzy");
+    }
+
+    public void Initialize()
+    {
+        _mpv.Initialize();
+        _mpv.OnEndFile += HandleEndFile;
+        _mpv.OnFileLoaded += HandleFileLoaded;
+        _mpv.OnVideoReconfig += () => VideoReconfig?.Invoke();
+        _mpv.OnStartFile += _ => SetState(PlaybackState.Loading);
+        _mpv.StartEventPump();
+        _obsTimePos = _mpv.Observe("time-pos", MpvNative.FORMAT_DOUBLE, c =>
+        {
+            if (c.Value is double d) PositionChanged?.Invoke(d);
+        });
+        _obsDuration = _mpv.Observe("duration", MpvNative.FORMAT_DOUBLE, c =>
+        {
+            if (c.Value is double d) DurationChanged?.Invoke(d);
+        });
+        _obsPause = _mpv.Observe("pause", MpvNative.FORMAT_FLAG, c =>
+        {
+            if (c.Value is bool b)
+            {
+                if (b)
+                    SetState(PlaybackState.Paused);
+                else if (_state is PlaybackState.Paused)
+                    SetState(PlaybackState.Playing);
+                PauseChanged?.Invoke(b);
+            }
+        });
+    }
+
+    private void HandleFileLoaded()
+    {
+        if (_pendingSeek is { } s)
+        {
+            _pendingSeek = null;
+            _mpv.Command("seek", s.ToString(System.Globalization.CultureInfo.InvariantCulture), "absolute");
+        }
+        SetState(PlaybackState.Playing);
+    }
+
+    private void HandleEndFile(int reason, int error)
+    {
+        switch (reason)
+        {
+            case MpvNative.END_FILE_REASON_EOF:
+                SetState(PlaybackState.Ended);
+                PlaybackEnded?.Invoke(PlaybackEndedReason.Completed);
+                break;
+            case MpvNative.END_FILE_REASON_ERROR:
+                SetState(PlaybackState.Failed);
+                var msg = MpvNative.ErrorString(error) ?? $"mpv error {error}";
+                _logger?.LogError("Playback failed: {Msg}", msg);
+                LoadFailed?.Invoke(msg);
+                PlaybackEnded?.Invoke(PlaybackEndedReason.Failed);
+                break;
+            case MpvNative.END_FILE_REASON_STOP:
+            case MpvNative.END_FILE_REASON_QUIT:
+                SetState(PlaybackState.Idle);
+                break;
+        }
+    }
+
+    private void SetState(PlaybackState state)
+    {
+        if (_state == state) return;
+        _state = state;
+        StateChanged?.Invoke(state);
+    }
+
+    // ---------- Playback control ----------
+
+    /// <summary>Embeds video into an existing HWND (must be called before Load).</summary>
+    public void AttachWindow(IntPtr hwnd) => _mpv.SetPropertyInt64("wid", hwnd.ToInt64());
+
+    /// <summary>Starts playback; seek to <paramref name="startPosition"/> seconds when given.</summary>
+    public void Load(string filePath, double? startPosition = null)
+    {
+        if (_state is PlaybackState.Playing or PlaybackState.Paused)
+        {
+            // Persist what we had before switching files — done by PlaybackManager.
+            _mpv.Command("stop");
+        }
+        _pendingSeek = startPosition is > 0 ? startPosition : null;
+        try
+        {
+            _mpv.Command("loadfile", filePath, "replace");
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger?.LogError(ex, "loadfile failed for {File}", filePath);
+            LoadFailed?.Invoke(ex.Message);
+        }
+    }
+
+    public void Play()
+    {
+        if (_state is PlaybackState.Paused or PlaybackState.Ended)
+            _mpv.SetPropertyFlag("pause", false);
+    }
+
+    public void Pause() => _mpv.SetPropertyFlag("pause", true);
+
+    public void TogglePause()
+    {
+        var paused = _mpv.GetPropertyFlag("pause") ?? false;
+        _mpv.SetPropertyFlag("pause", !paused);
+    }
+
+    public void Stop()
+    {
+        _mpv.Command("stop");
+        SetState(PlaybackState.Idle);
+    }
+
+    public void Seek(double seconds) =>
+        _mpv.Command("seek", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "absolute");
+
+    public void SeekRelative(double seconds) =>
+        _mpv.Command("seek", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "relative");
+
+    public double? Position => _mpv.GetPropertyDouble("time-pos");
+    public double? Duration => _mpv.GetPropertyDouble("duration");
+    public bool? IsPaused => _mpv.GetPropertyFlag("pause");
+
+    public void SetVolume(double volume) => _mpv.SetPropertyDouble("volume", Math.Clamp(volume, 0, 100));
+    public double? GetVolume() => _mpv.GetPropertyDouble("volume");
+
+    public void SetMute(bool mute) => _mpv.SetPropertyFlag("mute", mute);
+    public bool? GetMute() => _mpv.GetPropertyFlag("mute");
+
+    public void SetSpeed(double speed) => _mpv.SetPropertyDouble("speed", Math.Clamp(speed, 0.25, 4.0));
+    public double? GetSpeed() => _mpv.GetPropertyDouble("speed");
+
+    /// <summary>Sets decode mode for the NEXT load: auto / nvdec / d3d11va / software.</summary>
+    public void SetDecodeMode(HwDecMode mode)
+    {
+        var value = mode switch
+        {
+            HwDecMode.Auto => "auto",
+            HwDecMode.Nvdec => "nvdec",
+            HwDecMode.D3d11Va => "d3d11va",
+            _ => "no"
+        };
+        _mpv.SetPropertyString("hwdec", value);
+    }
+    /// <summary>mpv built-in motion interpolation (frame smoothing).</summary>
+    public void SetInterpolation(bool enabled, string tscale)
+    {
+        _mpv.SetPropertyFlag("interpolation", enabled);
+        if (enabled)
+        {
+            _mpv.SetPropertyString("tscale", tscale);
+            _mpv.SetPropertyString("video-sync", "display-resample");
+        }
+    }
+    /// Adds/removes the d3d11vpp filter. RTX VSR only engages when the D3D11 video
+    /// processor actually upscales, so the filter is added with scale=2 and NVIDIA's
+    /// scaling mode; a bare "d3d11vpp" does no scaling and never triggers VSR.
+    /// </summary>
+    public void SetUpscale(bool enabled)
+    {
+        var vf = _mpv.GetPropertyString("vf") ?? string.Empty;
+        var has = vf.Contains("d3d11vpp", StringComparison.OrdinalIgnoreCase);
+        if (enabled && !has) _mpv.TryCommand("vf", "add", "d3d11vpp=scale=2:scaling-mode=nvidia");
+        else if (!enabled && has) _mpv.TryCommand("vf", "remove", "d3d11vpp");
+    }
+
+    /// <summary>frame interpolation: when enabled, disables mpv's own interpolation (design constraint).</summary>
+    public void SetInterpolation(bool enabled) => _mpv.SetPropertyFlag("interpolation", !enabled);
+
+    /// <summary>Screenshot into an image file (used by the app's capture shortcut).</summary>
+    public void Screenshot(string filePath) => _mpv.Command("screenshot-to-file", filePath);
+
+    public MpvInstance Instance => _mpv;
+
+    public void Dispose()
+    {
+        _mpv.Unobserve(_obsTimePos);
+        _mpv.Unobserve(_obsDuration);
+        _mpv.Unobserve(_obsPause);
+        _mpv.Dispose();
+    }
+}
+
+public enum PlaybackEndedReason
+{
+    Completed,
+    Stopped,
+    Failed
+}
+
+public enum HwDecMode
+{
+    Auto,
+    Nvdec,
+    D3d11Va,
+    Software
+}

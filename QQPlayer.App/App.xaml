@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="QQPlayer.App.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedTheme="Dark">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Accent: modern violet-blue -->
+            <Color x:Key="AccentColor">#FF6B5CE6</Color>
+            <SolidColorBrush x:Key="AccentBrush" Color="#FF6B5CE6" />
+            <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1F1F1F" />
+            <SolidColorBrush x:Key="CardHoverBrush" Color="#2B2B2B" />
+            <SolidColorBrush x:Key="VideoBackgroundBrush" Color="#FF000000" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

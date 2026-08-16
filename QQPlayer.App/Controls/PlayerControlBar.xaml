@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="QQPlayer.App.Controls.PlayerControlBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Width="840"
+    CornerRadius="12">
+
+    <Border
+        Background="#E61C1C1C"
+        CornerRadius="12"
+        BorderBrush="#33FFFFFF"
+        BorderThickness="1">
+        <Grid Padding="16,12" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Back to library -->
+            <Button Grid.Column="0" Click="OnBackClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="返回媒体库 (Esc)">
+                <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="18" />
+            </Button>
+
+            <!-- Skip back 10s -->
+            <Button Grid.Column="1" Click="OnSkipBackClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="后退 10 秒">
+                <FontIcon Glyph="&#xE892;" FontFamily="Segoe Fluent Icons" FontSize="18" />
+            </Button>
+
+            <!-- Play / pause -->
+            <Button Grid.Column="2" x:Name="PlayPauseButton" Click="OnPlayPauseClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False">
+                <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="26" />
+            </Button>
+
+            <!-- Skip forward 10s -->
+            <Button Grid.Column="3" Click="OnSkipForwardClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="前进 10 秒">
+                <FontIcon Glyph="&#xE893;" FontFamily="Segoe Fluent Icons" FontSize="18" />
+            </Button>
+
+            <!-- Seek + time -->
+            <Grid Grid.Column="4" Margin="8,0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Slider
+                    x:Name="SeekSlider"
+                    Minimum="0"
+                    Maximum="{Binding Duration, Mode=OneWay}"
+                    Value="{Binding Position, Mode=TwoWay}"
+                    VerticalAlignment="Center"
+                    PointerPressed="OnSeekPointerPressed"
+                    PointerReleased="OnSeekPointerReleased"
+                    PointerCaptureLost="OnSeekPointerCaptureLost"
+                    ValueChanged="OnSeekValueChanged" />
+                <TextBlock
+                    x:Name="TimeText"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    FontSize="11"
+                    Foreground="#AAFFFFFF"
+                    Text="0:00 / 0:00" />
+            </Grid>
+
+            <!-- Volume -->
+            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button x:Name="MuteButton" Click="OnMuteClick" Background="Transparent" BorderThickness="0" Padding="4" AllowFocusOnInteraction="False">
+                    <FontIcon x:Name="MuteIcon" Glyph="&#xE767;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                </Button>
+                <Slider
+                    x:Name="VolumeSlider"
+                    Width="90"
+                    Minimum="0" Maximum="100"
+                    Value="{Binding Volume, Mode=TwoWay}"
+                    VerticalAlignment="Center" />
+            </StackPanel>
+
+            <!-- Enhance (flyout: no layout shift, doesn't shrink the video) -->
+            <Button Grid.Column="6" Background="Transparent" BorderThickness="0" Padding="8" ToolTipService.ToolTip="增强 (超分 / 插帧)">
+                <Button.Flyout>
+                    <Flyout Opening="OnEnhanceFlyoutOpening" Closed="OnEnhanceFlyoutClosed">
+                        <StackPanel Width="320" Spacing="14">
+                            <TextBlock Text="增强" FontWeight="SemiBold" FontSize="14" />
+                            <ToggleSwitch
+                                x:Name="UpscaleSwitch"
+                                Header="RTX 超分 (VSR)"
+                                IsOn="{Binding IsUpscaleEnabled, Mode=TwoWay}"
+                                OnContent="开" OffContent="关" />
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="帧插入 (RIFE)" FontWeight="SemiBold" FontSize="12" />
+                                <TextBlock x:Name="InterpHint" FontSize="10" Foreground="#88FFFFFF" />
+                                <ComboBox x:Name="InterpCombo" SelectionChanged="OnInterpSelectionChanged" IsEnabled="False">
+                                    <ComboBoxItem Content="关" Tag="0" />
+                                    <ComboBoxItem Content="标准" Tag="1" />
+                                    <ComboBoxItem Content="流畅" Tag="2" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="解码模式" FontWeight="SemiBold" FontSize="12" />
+                                <ComboBox x:Name="DecodeCombo" SelectionChanged="OnDecodeSelectionChanged">
+                                    <ComboBoxItem Content="自动 (NVDEC→D3D11VA→软解)" Tag="0" />
+                                    <ComboBoxItem Content="NVDEC" Tag="1" />
+                                    <ComboBoxItem Content="D3D11VA" Tag="2" />
+                                    <ComboBoxItem Content="纯软件" Tag="3" />
+                                </ComboBox>
+                            </StackPanel>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+                <FontIcon Glyph="&#xE950;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+            </Button>
+
+            <!-- Fullscreen -->
+            <Button Grid.Column="7" Click="OnFullscreenClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="全屏 (F11)">
+                <FontIcon Glyph="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+            </Button>
+
+            <!-- Speed -->
+            <Button Grid.Column="8" Background="Transparent" BorderThickness="0" Padding="8" ToolTipService.ToolTip="播放速度">
+                <Button.Flyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Text="0.5×" Click="OnSpeedClick" Tag="0.5" />
+                        <MenuFlyoutItem Text="1.0×" Click="OnSpeedClick" Tag="1.0" />
+                        <MenuFlyoutItem Text="1.5×" Click="OnSpeedClick" Tag="1.5" />
+                        <MenuFlyoutItem Text="2.0×" Click="OnSpeedClick" Tag="2.0" />
+                    </MenuFlyout>
+                </Button.Flyout>
+                <FontIcon Glyph="&#xE823;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+            </Button>
+        </Grid>
+    </Border>
+</UserControl>
