@@ -13,6 +13,7 @@ public class QplayerDbContext : DbContext
     public DbSet<Library> Libraries => Set<Library>();
     public DbSet<LibraryFolder> LibraryFolders => Set<LibraryFolder>();
     public DbSet<MediaFolder> MediaFolders => Set<MediaFolder>();
+    public DbSet<HiddenFolder> HiddenFolders => Set<HiddenFolder>();
     public DbSet<PlaybackHistory> PlaybackHistories => Set<PlaybackHistory>();
     public DbSet<Thumbnail> Thumbnails => Set<Thumbnail>();
     public DbSet<Metadata> Metadatas => Set<Metadata>();
@@ -25,7 +26,9 @@ public class QplayerDbContext : DbContext
         {
             e.ToTable("MediaFile");
             e.HasIndex(x => x.Path).IsUnique();
+            e.HasIndex(x => new { x.LibraryId, x.Directory });
             e.Property(x => x.Path).IsRequired();
+            e.Property(x => x.Directory).IsRequired();
             e.Property(x => x.FileName).IsRequired();
             e.Property(x => x.Ext).IsRequired();
             e.HasOne(x => x.History).WithOne(x => x.Media)
@@ -59,6 +62,13 @@ public class QplayerDbContext : DbContext
         modelBuilder.Entity<MediaFolder>(e =>
         {
             e.ToTable("MediaFolder");
+            e.HasIndex(x => new { x.LibraryId, x.Path }).IsUnique();
+            e.Property(x => x.Path).IsRequired();
+        });
+
+        modelBuilder.Entity<HiddenFolder>(e =>
+        {
+            e.ToTable("HiddenFolder");
             e.HasIndex(x => new { x.LibraryId, x.Path }).IsUnique();
             e.Property(x => x.Path).IsRequired();
         });

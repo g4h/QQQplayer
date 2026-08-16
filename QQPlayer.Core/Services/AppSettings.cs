@@ -14,10 +14,16 @@ public sealed class AppSettings
     /// <summary>RTX super-resolution (d3d11vpp upscale) default state.</summary>
     public bool UpscaleEnabled { get; set; }
 
+    /// <summary>RTX Video HDR (d3d11vpp + PQ output hint).</summary>
+    public bool HdrEnabled { get; set; }
+
     public int InterpolationLevel { get; set; }
 
     /// <summary>Last playback volume (0-100), restored on startup.</summary>
     public double Volume { get; set; } = 100;
+
+    /// <summary>When true, hidden directories still appear in the library (dimmed).</summary>
+    public bool ShowHiddenFolders { get; set; }
 
     /// <summary>Library folders shown in settings. Path → recursive.</summary>
     public List<FolderSetting> LibraryFolders { get; set; } = new();

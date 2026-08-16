@@ -59,6 +59,7 @@ public sealed class EnhancementPipeline
 
     public HwDecMode DecodeMode { get; set; } = HwDecMode.Auto;
     public bool UpscaleEnabled { get; set; }
+    public bool HdrEnabled { get; set; }
     public InterpolationLevel Interpolation { get; set; } = InterpolationLevel.Off;
     public IFrameInterpolationEngine InterpolationEngine { get; }
 
@@ -72,23 +73,27 @@ public sealed class EnhancementPipeline
     /// <summary>Applies decode mode for the next file load.</summary>
     public void ApplyDecodeMode() => _player.SetDecodeMode(DecodeMode);
 
-    /// <summary>Applies the upscale filter live.</summary>
-    public void ApplyUpscale()
+    /// <summary>Applies VSR / RTX HDR through the D3D11 video processor.</summary>
+    public void ApplyUpscale() => ApplyVideoProcessor();
+
+    public void ApplyHdr() => ApplyVideoProcessor();
+
+    private void ApplyVideoProcessor()
     {
         try
         {
-            _player.SetUpscale(UpscaleEnabled);
+            _player.SetVideoEnhancements(UpscaleEnabled, HdrEnabled);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Failed to apply upscale (d3d11vpp)");
+            _logger?.LogWarning(ex, "Failed to apply d3d11vpp enhancements");
         }
     }
 
     /// <summary>
-    /// Applies frame interpolation using mpv's built-in motion interpolation
-    /// (interpolation=yes + tscale). Off = disabled, Standard = oversample,
-    /// Smooth = mitchell (higher quality).
+    /// Applies mpv built-in motion interpolation (interpolation=yes + tscale).
+    /// Off = disabled, Standard = oversample, Smooth = mitchell (higher quality).
+    /// RIFE remains a reserved engine and is not applied here.
     /// </summary>
     public void ApplyInterpolation()
     {
@@ -108,7 +113,7 @@ public sealed class EnhancementPipeline
     /// <summary>Applies every live-adjustable setting (called after a file loads).</summary>
     public void ApplyAll()
     {
-        ApplyUpscale();
+        ApplyVideoProcessor();
         ApplyInterpolation();
     }
 }

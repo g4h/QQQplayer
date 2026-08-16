@@ -7,12 +7,15 @@ using QQPlayer.App.ViewModels;
 using QQPlayer.Playback;
 using Windows.Foundation;
 using Windows.System;
+
 namespace QQPlayer.App.Views;
 
 public sealed partial class PlayerView : Page
 {
     private PlayerViewModel _vm = null!;
     private VideoSurfaceHost _videoHost = null!;
+    private readonly DispatcherTimer _hideTimer;
+    private bool _enhanceSyncing;
 
     public PlayerView()
     {
@@ -20,6 +23,8 @@ public sealed partial class PlayerView : Page
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += (_, _) => PositionVideo();
+        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _hideTimer.Tick += (_, _) => HideChrome();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -30,15 +35,13 @@ public sealed partial class PlayerView : Page
         Bar.DataContext = _vm;
         Bar.BackRequested -= OnBackToLibrary;
         Bar.BackRequested += OnBackToLibrary;
-        Bar.EnhancePanelOpened -= OnEnhanceOpened;
-        Bar.EnhancePanelOpened += OnEnhanceOpened;
-        Bar.EnhancePanelClosed -= OnEnhanceClosed;
-        Bar.EnhancePanelClosed += OnEnhanceClosed;
 
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.FullscreenRequested -= OnFullscreenRequested;
         _vm.FullscreenRequested += OnFullscreenRequested;
+        _vm.PlayMediaRequested -= OnPlayMediaRequested;
+        _vm.PlayMediaRequested += OnPlayMediaRequested;
 
         MainWindow.Instance!.Root.PreviewKeyDown -= OnWindowKeyDown;
         MainWindow.Instance!.Root.PreviewKeyDown += OnWindowKeyDown;
@@ -47,37 +50,31 @@ public sealed partial class PlayerView : Page
         _videoHost.Click += OnVideoClick;
         _videoHost.MouseWheel -= OnVideoMouseWheel;
         _videoHost.MouseWheel += OnVideoMouseWheel;
+        _videoHost.MouseMove -= OnVideoMouseMove;
+        _videoHost.MouseMove += OnVideoMouseMove;
 
-        // Reposition the video once the host has a real size (fixes first-frame black box).
         VideoHost.SizeChanged -= OnVideoHostSizeChanged;
         VideoHost.SizeChanged += OnVideoHostSizeChanged;
         MainWindow.Instance!.FullscreenChanged -= OnFullscreenChanged;
         MainWindow.Instance!.FullscreenChanged += OnFullscreenChanged;
 
+        SyncEnhancePanel();
         _ = PositionVideoAsync();
         SyncEmptyState();
+        ResetChromeTimer();
     }
+
+    private void OnPlayMediaRequested(QQPlayer.Data.Entities.MediaFile media, double start) =>
+        _ = MainWindow.Instance?.PlayMediaAsync(media, start);
 
     private void OnFullscreenChanged()
     {
-        var fullscreen = MainWindow.Instance?.IsFullscreen == true;
-        ControlBarHost.Visibility = fullscreen ? Visibility.Collapsed : Visibility.Visible;
+        ShowChrome();
+        RestartHideTimer();
         _ = PositionVideoAsync();
     }
 
-    private void OnAppWindowChanged(object sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
-    {
-        if (args.DidPositionChange || args.DidSizeChange) PositionVideo();
-    }
-
     private void OnVideoHostSizeChanged(object sender, SizeChangedEventArgs e) => PositionVideo();
-
-    private void OnEnhanceOpened() => _videoHost.Hide();
-
-    private void OnEnhanceClosed()
-    {
-        if (_vm.HasMedia) PositionVideo();
-    }
 
     private void OnFullscreenRequested() => MainWindow.Instance?.ToggleFullscreen();
 
@@ -87,29 +84,88 @@ public sealed partial class PlayerView : Page
         MainWindow.Instance?.NavigateToLibrary();
     }
 
-    private void OnVideoClick() => _vm.PlayPauseCommand.Execute(null);
+    private void OnVideoClick()
+    {
+        ResetChromeTimer();
+        _vm.PlayPauseCommand.Execute(null);
+    }
 
     private void OnVideoMouseWheel(int delta)
     {
+        ResetChromeTimer();
         _vm.Volume = Math.Clamp(_vm.Volume + (delta > 0 ? 5 : -5), 0, 100);
     }
 
     private void OnVideoMouseMove()
     {
-        // Reserved: hover reveal was replaced by an always-visible bar (see PlayerView.xaml).
+        if (ControlBarHost.Visibility != Visibility.Visible)
+            ShowChrome();
+        RestartHideTimer();
+    }
+
+    private void OnChromePointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        ShowChrome();
+        _hideTimer.Stop();
+    }
+
+    private void OnHoverStripEntered(object sender, PointerRoutedEventArgs e) => ResetChromeTimer();
+
+    private void OnChromePointerMoved(object sender, PointerRoutedEventArgs e) => ResetChromeTimer();
+
+    private void OnOpenFileClick(object sender, RoutedEventArgs e) => MainWindow.Instance?.OpenFilePicker();
+
+    private void ResetChromeTimer()
+    {
+        ShowChrome();
+        RestartHideTimer();
+    }
+
+    private void RestartHideTimer()
+    {
+        _hideTimer.Stop();
+        if (_vm?.HasMedia == true)
+            _hideTimer.Start();
+    }
+
+    private void ShowChrome()
+    {
+        var changed = ControlBarHost.Visibility != Visibility.Visible;
+        ControlBarHost.Visibility = Visibility.Visible;
+        HoverStrip.Visibility = Visibility.Collapsed;
+        if (changed) PositionVideo();
+    }
+
+    private void HideChrome()
+    {
+        _hideTimer.Stop();
+        if (_vm?.HasMedia != true) return;
+        if (_vm.IsEnhancePanelOpen) return;
+        if (ControlBarHost.Visibility == Visibility.Collapsed
+            && HoverStrip.Visibility == Visibility.Collapsed)
+            return;
+        ControlBarHost.Visibility = Visibility.Collapsed;
+        // Do not keep a reserved hover strip: it leaves a black bar and the video
+        // HWND never covers the bottom. Mouse moves on the video surface already
+        // bring the bar back.
+        HoverStrip.Visibility = Visibility.Collapsed;
+        VideoHost.UpdateLayout();
+        PositionVideo();
+        _ = PositionVideoAsync();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _hideTimer.Stop();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.FullscreenRequested -= OnFullscreenRequested;
+        _vm.PlayMediaRequested -= OnPlayMediaRequested;
         if (MainWindow.Instance is { } window) window.Root.PreviewKeyDown -= OnWindowKeyDown;
         _videoHost.MouseMove -= OnVideoMouseMove;
         _videoHost.DoubleClick -= OnFullscreenRequested;
         _videoHost.Click -= OnVideoClick;
         _videoHost.MouseWheel -= OnVideoMouseWheel;
         VideoHost.SizeChanged -= OnVideoHostSizeChanged;
-        if (MainWindow.Instance is { } w) w.AppWindow.Changed -= OnAppWindowChanged;
         if (MainWindow.Instance is { } w2) w2.FullscreenChanged -= OnFullscreenChanged;
         _videoHost.Hide();
     }
@@ -119,6 +175,21 @@ public sealed partial class PlayerView : Page
         if (e.PropertyName == nameof(PlayerViewModel.HasMedia))
         {
             SyncEmptyState();
+            ResetChromeTimer();
+        }
+        else if (e.PropertyName == nameof(PlayerViewModel.IsEnhancePanelOpen))
+        {
+            EnhancePanel.Visibility = _vm.IsEnhancePanelOpen ? Visibility.Visible : Visibility.Collapsed;
+            if (_vm.IsEnhancePanelOpen)
+            {
+                ShowChrome();
+                _hideTimer.Stop();
+            }
+            else
+            {
+                ResetChromeTimer();
+            }
+            PositionVideo();
         }
     }
 
@@ -129,12 +200,52 @@ public sealed partial class PlayerView : Page
         if (!hasMedia)
         {
             _videoHost.Hide();
+            ShowChrome();
+            _hideTimer.Stop();
         }
         else
         {
             _videoHost.Show();
             PositionVideo();
         }
+    }
+
+    private void SyncEnhancePanel()
+    {
+        _enhanceSyncing = true;
+        UpscaleSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+        HdrSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+        UpscaleSwitch.IsOn = _vm.IsUpscaleEnabled;
+        HdrSwitch.IsOn = _vm.IsHdrEnabled;
+        InterpCombo.SelectedIndex = _vm.InterpolationLevel;
+        DecodeCombo.SelectedIndex = _vm.DecodeModeIndex;
+        InterpHint.Text = $"{_vm.InterpolationEngineName} 始终可用";
+        EnhancePanel.Visibility = _vm.IsEnhancePanelOpen ? Visibility.Visible : Visibility.Collapsed;
+        _enhanceSyncing = false;
+    }
+
+    private void OnUpscaleToggled(object sender, RoutedEventArgs e)
+    {
+        if (_enhanceSyncing || _vm is null) return;
+        _vm.IsUpscaleEnabled = UpscaleSwitch.IsOn;
+    }
+
+    private void OnHdrToggled(object sender, RoutedEventArgs e)
+    {
+        if (_enhanceSyncing || _vm is null) return;
+        _vm.IsHdrEnabled = HdrSwitch.IsOn;
+    }
+
+    private void OnInterpChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_enhanceSyncing || _vm is null || InterpCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        _vm.InterpolationLevel = int.Parse(tag);
+    }
+
+    private void OnDecodeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_enhanceSyncing || _vm is null || DecodeCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        _vm.DecodeModeIndex = int.Parse(tag);
     }
 
     private async Task PositionVideoAsync()
@@ -150,7 +261,6 @@ public sealed partial class PlayerView : Page
         }
     }
 
-    /// <summary>Moves the video HWND exactly over the VideoHost grid (DIP → physical px).</summary>
     private void PositionVideo()
     {
         if (_videoHost is null || !_videoHost.IsCreated) return;
@@ -165,8 +275,6 @@ public sealed partial class PlayerView : Page
             (int)(VideoHost.ActualWidth * scale), (int)(VideoHost.ActualHeight * scale));
         if (_vm.HasMedia) _videoHost.Show();
     }
-
-    // ---------- Keyboard ----------
 
     private void OnWindowKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -198,16 +306,24 @@ public sealed partial class PlayerView : Page
                 break;
             case VirtualKey.Escape:
                 if (MainWindow.Instance?.IsFullscreen == true)
-                {
                     MainWindow.Instance.ToggleFullscreen();
-                }
-                OnBackToLibrary();
+                else
+                    OnBackToLibrary();
                 e.Handled = true;
                 break;
             case VirtualKey.M:
                 _vm.IsMuted = !_vm.IsMuted;
                 e.Handled = true;
                 break;
+            case VirtualKey.N:
+                _vm.PlayNextCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case VirtualKey.P:
+                _vm.PlayPreviousCommand.Execute(null);
+                e.Handled = true;
+                break;
         }
+        ResetChromeTimer();
     }
 }

@@ -7,9 +7,14 @@ using Microsoft.UI.Xaml.Media;
 using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using QQPlayer.App.Views;
+using QQPlayer.Core.Policies;
 using QQPlayer.Core.Services;
+using QQPlayer.Data.Entities;
 using QQPlayer.Playback;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Storage;
+using Windows.Storage.Pickers;
 using WinRT.Interop;
 
 namespace QQPlayer.App;
@@ -58,12 +63,23 @@ public sealed partial class MainWindow : Window
         NavView.MenuItems.Clear();
         foreach (var lib in libraries)
         {
-            NavView.MenuItems.Add(new NavigationViewItem
+            var item = new NavigationViewItem
             {
                 Tag = "lib:" + lib.Id,
                 Content = lib.Name,
                 Icon = new FontIcon { Glyph = "\uE8B7", FontFamily = new FontFamily("Segoe Fluent Icons") }
-            });
+            };
+            var flyout = new MenuFlyout();
+            var rename = new MenuFlyoutItem { Text = "重命名" };
+            var libId = lib.Id;
+            var libName = lib.Name;
+            rename.Click += (_, _) => _ = RenameLibraryAsync(libId, libName);
+            var delete = new MenuFlyoutItem { Text = "删除" };
+            delete.Click += (_, _) => _ = DeleteLibraryAsync(libId, libName);
+            flyout.Items.Add(rename);
+            flyout.Items.Add(delete);
+            item.ContextFlyout = flyout;
+            NavView.MenuItems.Add(item);
         }
         NavView.MenuItems.Add(new NavigationViewItem
         {
@@ -78,18 +94,29 @@ public sealed partial class MainWindow : Window
         }
         if (NavView.SelectedItem is null && NavView.MenuItems.Count > 0)
         {
-            NavView.SelectedItem = NavView.MenuItems[0];
+            var match = NavView.MenuItems.OfType<NavigationViewItem>()
+                .FirstOrDefault(i => i.Tag as string == "lib:" + CurrentLibraryId);
+            NavView.SelectedItem = match ?? NavView.MenuItems[0];
         }
     }
 
     private void OnSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        if (_suppressNav) return;
         if (args.SelectedItem is not NavigationViewItem item || item.Tag is not string tag) return;
 
         if (tag.StartsWith("lib:"))
         {
             CurrentLibraryId = int.Parse(tag["lib:".Length..]);
-            ContentFrame.Navigate(typeof(LibraryView));
+            if (ContentFrame.Content is LibraryView libraryPage)
+            {
+                // Cached page stays on screen; Loaded will not fire again.
+                libraryPage.ShowLibrary(CurrentLibraryId);
+            }
+            else
+            {
+                ContentFrame.Navigate(typeof(LibraryView));
+            }
         }
         else switch (tag)
         {
@@ -97,7 +124,7 @@ public sealed partial class MainWindow : Window
                 ContentFrame.Navigate(typeof(PlayerView));
                 break;
             case "newlibrary":
-                _ = CreateLibraryAsync();
+                _ = CreateLibraryAsync(sender.SelectedItem);
                 break;
             case "settings":
                 ContentFrame.Navigate(typeof(SettingsView));
@@ -105,7 +132,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task CreateLibraryAsync()
+    private async Task CreateLibraryAsync(object? previousSelection)
     {
         var input = new TextBox { PlaceholderText = "媒体库名称" };
         var dialog = new ContentDialog
@@ -117,10 +144,18 @@ public sealed partial class MainWindow : Window
             XamlRoot = Content.XamlRoot
         };
         var result = await dialog.ShowAsync();
-        if (result != ContentDialogResult.Primary) return;
+        if (result != ContentDialogResult.Primary)
+        {
+            if (previousSelection is not null) NavView.SelectedItem = previousSelection;
+            return;
+        }
 
         var name = input.Text.Trim();
-        if (string.IsNullOrEmpty(name)) return;
+        if (string.IsNullOrEmpty(name))
+        {
+            if (previousSelection is not null) NavView.SelectedItem = previousSelection;
+            return;
+        }
 
         var service = App.Services.Resolve<MediaLibraryService>();
         var created = await service.AddLibraryAsync(name);
@@ -130,6 +165,48 @@ public sealed partial class MainWindow : Window
             await RefreshLibraryMenuAsync();
             ContentFrame.Navigate(typeof(LibraryView));
         }
+        else if (previousSelection is not null)
+        {
+            NavView.SelectedItem = previousSelection;
+        }
+    }
+
+    private async Task RenameLibraryAsync(int id, string currentName)
+    {
+        var input = new TextBox { Text = currentName };
+        var dialog = new ContentDialog
+        {
+            Title = "重命名媒体库",
+            Content = input,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            XamlRoot = Content.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var name = input.Text.Trim();
+        if (string.IsNullOrEmpty(name)) return;
+        await App.Services.Resolve<MediaLibraryService>().RenameLibraryAsync(id, name);
+        await RefreshLibraryMenuAsync();
+    }
+
+    private async Task DeleteLibraryAsync(int id, string name)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "删除媒体库",
+            Content = $"确定删除「{name}」？其中的文件夹索引会一并移除。",
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        await App.Services.Resolve<MediaLibraryService>().RemoveLibraryAsync(id);
+        if (CurrentLibraryId == id) CurrentLibraryId = 0;
+        await RefreshLibraryMenuAsync();
+        if (NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string)?.StartsWith("lib:") == true) is { } first)
+            NavView.SelectedItem = first;
     }
     public void NavigateToPlayer()
     {
@@ -137,38 +214,42 @@ public sealed partial class MainWindow : Window
         if (playerItem is not null) NavView.SelectedItem = playerItem;
     }
 
+    private bool _suppressNav;
+
+    /// <summary>Returns to the library page the user came from (same library + directory).</summary>
     public void NavigateToLibrary()
     {
-        var libItem = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string)?.StartsWith("lib:") == true);
-        if (libItem is not null) NavView.SelectedItem = libItem;
+        if (ContentFrame.CanGoBack)
+        {
+            ContentFrame.GoBack();
+            SelectLibraryNavItem(CurrentLibraryId, suppress: true);
+            return;
+        }
+        SelectLibraryNavItem(CurrentLibraryId, suppress: false);
     }
 
-    /// <summary>Library item activated: resume prompt (if any), start playback, open the player page.</summary>
+    private void SelectLibraryNavItem(int libraryId, bool suppress)
+    {
+        var match = NavView.MenuItems.OfType<NavigationViewItem>()
+            .FirstOrDefault(i => i.Tag as string == "lib:" + libraryId)
+            ?? NavView.MenuItems.OfType<NavigationViewItem>()
+                .FirstOrDefault(i => (i.Tag as string)?.StartsWith("lib:") == true);
+        if (match is null) return;
+        _suppressNav = suppress;
+        try { NavView.SelectedItem = match; }
+        finally { _suppressNav = false; }
+    }
+
+    /// <summary>Library item activated: resume silently from the last position.</summary>
     public async void PlayItem(LibraryItemViewModel item)
     {
         try
         {
             var library = App.Services.Resolve<MediaLibraryService>();
-            var manager = App.Services.Resolve<PlaybackManager>();
-            var videoHost = App.Services.Resolve<VideoSurfaceHost>();
-
-            App.Logger?.LogInformation("PlayItem: resolve services");
             var media = await library.GetMediaAsync(item.MediaId);
             if (media is null) return;
-            App.Logger?.LogInformation("PlayItem: media={Path}", media.Path);
-
-            videoHost.Attach(manager.Player);
-            App.Logger?.LogInformation("PlayItem: attached");
-            var resume = await manager.GetResumePointAsync(media);
-            App.Logger?.LogInformation("PlayItem: resume={Resume}", resume);
-            // Resume silently: seek to the last position, or start from the beginning.
-            var start = resume ?? 0.0;
-
-            App.Logger?.LogInformation("PlayItem: starting playback at {Start}", start);
-            await manager.StartPlaybackAsync(media, start);
-            App.Logger?.LogInformation("PlayItem: started, navigating");
-            NavigateToPlayer();
-            App.Logger?.LogInformation("PlayItem: navigated");
+            var resume = await App.Services.Resolve<PlaybackManager>().GetResumePointAsync(media);
+            await PlayMediaAsync(media, resume ?? 0);
         }
         catch (Exception ex)
         {
@@ -176,34 +257,81 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Self-test entry: plays a path through the real playback pipeline (diagnostics).</summary>
-    public async void AutoPlay(string path)
+    public async Task PlayMediaAsync(MediaFile media, double startPosition)
+    {
+        var manager = App.Services.Resolve<PlaybackManager>();
+        var videoHost = App.Services.Resolve<VideoSurfaceHost>();
+        videoHost.Attach(manager.Player);
+        await manager.StartPlaybackAsync(media, startPosition);
+        NavigateToPlayer();
+    }
+
+    public async void PlayPath(string path)
     {
         try
         {
+            if (!File.Exists(path) || !MediaFilePolicy.IsSupportedFile(path)) return;
+            var library = App.Services.Resolve<MediaLibraryService>();
             var manager = App.Services.Resolve<PlaybackManager>();
-            var videoHost = App.Services.Resolve<VideoSurfaceHost>();
-            videoHost.Attach(manager.Player);
-            var media = new QQPlayer.Data.Entities.MediaFile
+            var media = await library.GetMediaByPathAsync(path);
+            if (media is null)
             {
-                Id = 0,
-                Path = path,
-                FileName = System.IO.Path.GetFileName(path),
-                Ext = System.IO.Path.GetExtension(path)
-            };
-            await manager.StartPlaybackAsync(media, 0);
-            NavigateToPlayer();
-            // Simulate the user's mouse resting over the video window (input hit-test).
-            Task.Run(() =>
-            {
-                Thread.Sleep(1500);
-                MoveCursorToWindowCenter();
-            });
+                media = new MediaFile
+                {
+                    Id = 0,
+                    Path = path,
+                    FileName = System.IO.Path.GetFileName(path),
+                    Ext = System.IO.Path.GetExtension(path)
+                };
+                await PlayMediaAsync(media, 0);
+                return;
+            }
+            var resume = await manager.GetResumePointAsync(media);
+            await PlayMediaAsync(media, resume ?? 0);
         }
         catch (Exception ex)
         {
-            App.Logger?.LogError(ex, "AutoPlay failed");
+            App.Logger?.LogError(ex, "PlayPath failed");
         }
+    }
+
+    public async void OpenFilePicker()
+    {
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.VideosLibrary
+        };
+        foreach (var ext in MediaFilePolicy.SupportedExtensions)
+            picker.FileTypeFilter.Add(ext);
+        InitializeWithWindow.Initialize(picker, Hwnd);
+        var file = await picker.PickSingleFileAsync();
+        if (file is not null) PlayPath(file.Path);
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.AcceptedOperation = e.DataView.Contains(StandardDataFormats.StorageItems)
+            ? DataPackageOperation.Copy
+            : DataPackageOperation.None;
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        var items = await e.DataView.GetStorageItemsAsync();
+        var file = items.OfType<StorageFile>().FirstOrDefault(f => MediaFilePolicy.IsSupportedFile(f.Path));
+        if (file is not null) PlayPath(file.Path);
+    }
+
+    /// <summary>Self-test entry: plays a path through the real playback pipeline (diagnostics).</summary>
+    public void AutoPlay(string path)
+    {
+        PlayPath(path);
+        Task.Run(() =>
+        {
+            Thread.Sleep(1500);
+            MoveCursorToWindowCenter();
+        });
     }
 
     private void MoveCursorToWindowCenter()

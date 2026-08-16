@@ -15,9 +15,13 @@ public static class DbInitializer
 
         using var db = new QplayerDbContext(options);
         db.Database.Migrate();
+        EnsureHiddenFolderTable(db);
 
         // Ensure a writable WAL file exists next to the db (SQLite PRAGMA).
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+        db.Database.ExecuteSqlRaw("PRAGMA busy_timeout=5000;");
+
+        BackfillMediaScope(db);
 
         // Legacy migration: pre-Library rows had no LibraryId (0). Create a default
         // library and attach any orphaned folders to it.
@@ -38,6 +42,48 @@ public static class DbInitializer
         logger?.LogInformation("Database ready at {ConnectionString}", connectionString);
     }
 
+    private static void EnsureHiddenFolderTable(QplayerDbContext db)
+    {
+        db.Database.ExecuteSqlRaw("""
+            CREATE TABLE IF NOT EXISTS HiddenFolder (
+                Id INTEGER NOT NULL CONSTRAINT PK_HiddenFolder PRIMARY KEY AUTOINCREMENT,
+                LibraryId INTEGER NOT NULL,
+                Path TEXT NOT NULL,
+                HiddenAt TEXT NOT NULL
+            );
+            """);
+        db.Database.ExecuteSqlRaw("""
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_HiddenFolder_LibraryId_Path
+            ON HiddenFolder (LibraryId, Path);
+            """);
+    }
+
+    /// <summary>Fills LibraryId / Directory on rows created before those columns existed.</summary>
+    private static void BackfillMediaScope(QplayerDbContext db)
+    {
+        var needs = db.MediaFiles.Where(m => m.LibraryId == 0 || m.Directory == string.Empty).ToList();
+        if (needs.Count == 0) return;
+
+        var folders = db.LibraryFolders.AsNoTracking().ToList();
+        foreach (var media in needs)
+        {
+            media.Directory = System.IO.Path.GetDirectoryName(media.Path) ?? string.Empty;
+            LibraryFolder? best = null;
+            foreach (var folder in folders)
+            {
+                var root = folder.Path.TrimEnd('\\', '/');
+                if (!media.Path.Equals(root, StringComparison.OrdinalIgnoreCase) &&
+                    !media.Path.StartsWith(root + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (best is null || folder.Path.Length > best.Path.Length) best = folder;
+            }
+            if (best is not null) media.LibraryId = best.LibraryId;
+        }
+        db.SaveChanges();
+    }
+
     public static string BuildConnectionString(string dbPath) =>
-        $"Data Source={dbPath}";
+        $"Data Source={dbPath};Cache=Shared;Default Timeout=5";
 }

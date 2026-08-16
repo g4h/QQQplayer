@@ -20,8 +20,12 @@ public sealed class MediaLibraryService : IAsyncDisposable
     private readonly ILogger? _logger;
     private readonly Dictionary<int, FileSystemWatcher> _watchers = new();
     private readonly SemaphoreSlim _scanGate = new(1, 1);
+    private readonly Dictionary<string, CancellationTokenSource> _debounce = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _debounceLock = new();
     private CancellationTokenSource? _thumbCts;
+    private CancellationTokenSource? _changedCts;
     private volatile bool _thumbsRunning;
+
     /// <summary>Raised when the library content changed (scan or watcher event).</summary>
     public event EventHandler? LibraryChanged;
 
@@ -75,8 +79,12 @@ public sealed class MediaLibraryService : IAsyncDisposable
         var library = await db.Libraries.Include(x => x.Folders).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (library is null) return;
         foreach (var folder in library.Folders) StopWatcher(folder.Id);
+
+        var media = await db.MediaFiles.Where(x => x.LibraryId == id).ToListAsync(ct);
+        db.MediaFiles.RemoveRange(media);
         db.Libraries.Remove(library);
         await db.SaveChangesAsync(ct);
+        NotifyLibraryChanged();
     }
 
     // ---------- Folders ----------
@@ -91,7 +99,11 @@ public sealed class MediaLibraryService : IAsyncDisposable
     public async Task<List<LibraryFolder>> GetAllFoldersAsync(CancellationToken ct = default)
     {
         await using var db = _dbFactory();
-        return await db.LibraryFolders.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        return await db.LibraryFolders.AsNoTracking()
+            .Include(x => x.Library)
+            .OrderBy(x => x.Library.Name)
+            .ThenBy(x => x.Path)
+            .ToListAsync(ct);
     }
 
     public async Task<LibraryFolder?> AddFolderAsync(int libraryId, string path, bool recursive = true, CancellationToken ct = default)
@@ -118,10 +130,9 @@ public sealed class MediaLibraryService : IAsyncDisposable
         var folder = await db.LibraryFolders.FindAsync(new object?[] { id }, ct);
         if (folder is null) return;
 
-        // Remove media rows under this folder (histories/thumbnails cascade).
         var prefix = folder.Path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
         var media = await db.MediaFiles
-            .Where(x => x.Path.StartsWith(prefix) || x.Path == folder.Path)
+            .Where(x => x.LibraryId == folder.LibraryId && (x.Path.StartsWith(prefix) || x.Path == folder.Path))
             .ToListAsync(ct);
         db.MediaFiles.RemoveRange(media);
         db.LibraryFolders.Remove(folder);
@@ -129,6 +140,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
         StopWatcher(id);
         _logger?.LogInformation("Library folder removed: {Path}", folder.Path);
+        NotifyLibraryChanged();
     }
 
     public async Task SetFolderActiveAsync(int id, bool active, CancellationToken ct = default)
@@ -151,58 +163,177 @@ public sealed class MediaLibraryService : IAsyncDisposable
         folder.Recursive = recursive;
         await db.SaveChangesAsync(ct);
 
-        // Restart the watcher with the new subdirectory scope.
         StopWatcher(id);
         if (folder.IsActive) await StartWatcherAsync(folder, ct);
+    }
+
+    // ---------- Hidden folders ----------
+
+    public async Task<List<HiddenFolder>> GetHiddenFoldersAsync(int libraryId = 0, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = _dbFactory();
+            var query = db.HiddenFolders.AsNoTracking().AsQueryable();
+            if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
+            return await query.OrderBy(x => x.Path).ToListAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to read hidden folders");
+            return new List<HiddenFolder>();
+        }
+    }
+
+    public async Task<HashSet<string>> GetHiddenPathsAsync(int libraryId, CancellationToken ct = default)
+    {
+        var rows = await GetHiddenFoldersAsync(libraryId, ct);
+        return rows.Select(x => x.Path)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task HideFolderAsync(int libraryId, string path, CancellationToken ct = default)
+    {
+        var full = NormalizeDirectory(path);
+        if (string.IsNullOrEmpty(full)) return;
+        await using var db = _dbFactory();
+        var exists = await db.HiddenFolders.AnyAsync(x => x.LibraryId == libraryId && x.Path == full, ct);
+        if (exists) return;
+        db.HiddenFolders.Add(new HiddenFolder { LibraryId = libraryId, Path = full, HiddenAt = DateTime.Now });
+        await db.SaveChangesAsync(ct);
+        NotifyLibraryChanged();
+    }
+
+    public async Task UnhideFolderAsync(int libraryId, string path, CancellationToken ct = default)
+    {
+        var full = NormalizeDirectory(path);
+        await using var db = _dbFactory();
+        var rows = await db.HiddenFolders
+            .Where(x => x.LibraryId == libraryId && x.Path == full)
+            .ToListAsync(ct);
+        if (rows.Count == 0) return;
+        db.HiddenFolders.RemoveRange(rows);
+        await db.SaveChangesAsync(ct);
+        NotifyLibraryChanged();
+    }
+
+    public async Task RemoveDirectoryFromLibraryAsync(int libraryId, string path, CancellationToken ct = default)
+    {
+        var full = NormalizeDirectory(path);
+        await using var db = _dbFactory();
+
+        var root = await db.LibraryFolders.FirstOrDefaultAsync(x => x.LibraryId == libraryId && x.Path == full, ct);
+        if (root is not null)
+        {
+            await RemoveFolderAsync(root.Id, ct);
+            return;
+        }
+
+        var prefix = full.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+        var media = await db.MediaFiles
+            .Where(x => x.LibraryId == libraryId && (x.Path.StartsWith(prefix) || x.Directory == full))
+            .ToListAsync(ct);
+        if (media.Count > 0) db.MediaFiles.RemoveRange(media);
+
+        if (!await db.HiddenFolders.AnyAsync(x => x.LibraryId == libraryId && x.Path == full, ct))
+            db.HiddenFolders.Add(new HiddenFolder { LibraryId = libraryId, Path = full, HiddenAt = DateTime.Now });
+
+        await db.SaveChangesAsync(ct);
+        NotifyLibraryChanged();
+    }
+
+    public static bool IsHiddenPath(string path, IReadOnlyCollection<string> hidden)
+    {
+        if (hidden.Count == 0 || string.IsNullOrEmpty(path)) return false;
+        foreach (var h in hidden)
+        {
+            if (string.IsNullOrWhiteSpace(h)) continue;
+            if (path.Equals(h, StringComparison.OrdinalIgnoreCase)) return true;
+            var prefix = h.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+            if (prefix.Length <= 1) continue;
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     // ---------- Queries ----------
 
     /// <summary>All library rows merged with history progress and thumbnail paths.</summary>
-    public async Task<List<LibraryItem>> GetLibraryItemsAsync(CancellationToken ct = default)
+    public Task<List<LibraryItem>> GetLibraryItemsAsync(CancellationToken ct = default) =>
+        GetLibraryItemsAsync(libraryId: 0, ct);
+
+    public async Task<List<LibraryItem>> GetLibraryItemsAsync(int libraryId, CancellationToken ct = default)
     {
         await using var db = _dbFactory();
-        var rows = await db.MediaFiles.AsNoTracking()
+        var query = db.MediaFiles.AsNoTracking()
             .Include(x => x.History)
             .Include(x => x.Thumbnail)
-            .OrderBy(x => x.FileName)
-            .ToListAsync(ct);
+            .AsQueryable();
+        if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
 
-        return rows.Select(m =>
-        {
-            var fraction = m.History is null
-                ? 0
-                : ResumePolicy.GetProgressFraction(m.History.Position, m.History.Duration);
-            var thumbPath = m.Thumbnail is not null && File.Exists(m.Thumbnail.Path) ? m.Thumbnail.Path : null;
-            return new LibraryItem(
-                m.Id, m.Path, m.FileName, TitleCleaner.Clean(m.FileName), m.Ext,
-                m.Duration, m.Width, m.Height, fraction, m.History?.Completed ?? false, thumbPath);
-        }).ToList();
+        var rows = await query.OrderBy(x => x.FileName).ToListAsync(ct);
+        return rows.Select(ToItem).ToList();
     }
 
     /// <summary>Library rows directly inside one directory (no recursion).</summary>
-    public async Task<List<LibraryItem>> GetLibraryItemsInDirectoryAsync(string directoryPath, CancellationToken ct = default)
+    public async Task<List<LibraryItem>> GetLibraryItemsInDirectoryAsync(string directoryPath, int libraryId = 0, CancellationToken ct = default)
     {
-        var prefix = directoryPath.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+        var dir = NormalizeDirectory(directoryPath);
+        await using var db = _dbFactory();
+        var query = db.MediaFiles.AsNoTracking()
+            .Include(x => x.History)
+            .Include(x => x.Thumbnail)
+            .Where(x => x.Directory == dir);
+        if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
+
+        var rows = await query.ToListAsync(ct);
+        if (rows.Count == 0)
+        {
+            var lower = dir.ToLowerInvariant();
+            query = db.MediaFiles.AsNoTracking()
+                .Include(x => x.History)
+                .Include(x => x.Thumbnail)
+                .Where(x => x.Directory.ToLower() == lower);
+            if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
+            rows = await query.ToListAsync(ct);
+        }
+
+        return rows.Select(ToItem).ToList();
+    }
+
+    public async Task<List<LibraryItem>> SearchAsync(int libraryId, string query, CancellationToken ct = default)
+    {
+        var q = query.Trim();
+        if (q.Length == 0) return new List<LibraryItem>();
+
         await using var db = _dbFactory();
         var rows = await db.MediaFiles.AsNoTracking()
             .Include(x => x.History)
             .Include(x => x.Thumbnail)
-            .Where(x => x.Path.StartsWith(prefix))
+            .Where(x => x.LibraryId == libraryId && (x.FileName.Contains(q) || x.Path.Contains(q)))
+            .OrderBy(x => x.FileName)
+            .Take(200)
+            .ToListAsync(ct);
+        return rows.Select(ToItem).ToList();
+    }
+
+    public async Task<List<LibraryItem>> GetContinueWatchingAsync(int libraryId, int take = 16, CancellationToken ct = default)
+    {
+        await using var db = _dbFactory();
+        var rows = await db.MediaFiles.AsNoTracking()
+            .Include(x => x.History)
+            .Include(x => x.Thumbnail)
+            .Where(x => x.LibraryId == libraryId && x.History != null && !x.History.Completed)
+            .OrderByDescending(x => x.History!.LastPlayedAt)
+            .Take(take * 2)
             .ToListAsync(ct);
 
-        // Keep only files directly inside this directory (not in a sub-directory).
-        var direct = rows.Where(m =>
-            !m.Path.Substring(prefix.Length).Contains(System.IO.Path.DirectorySeparatorChar)).ToList();
-
-        return direct.Select(m =>
-        {
-            var fraction = m.History is null ? 0 : ResumePolicy.GetProgressFraction(m.History.Position, m.History.Duration);
-            var thumbPath = m.Thumbnail is not null && File.Exists(m.Thumbnail.Path) ? m.Thumbnail.Path : null;
-            return new LibraryItem(
-                m.Id, m.Path, m.FileName, TitleCleaner.Clean(m.FileName), m.Ext,
-                m.Duration, m.Width, m.Height, fraction, m.History?.Completed ?? false, thumbPath);
-        }).ToList();
+        return rows
+            .Where(m => ResumePolicy.GetResumePoint(m.History!.Position, m.History.Duration, m.History.Completed) is not null)
+            .Take(take)
+            .Select(ToItem)
+            .ToList();
     }
 
     public async Task<MediaFile?> GetMediaAsync(int id, CancellationToken ct = default)
@@ -210,6 +341,58 @@ public sealed class MediaLibraryService : IAsyncDisposable
         await using var db = _dbFactory();
         return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
     }
+
+    public async Task<MediaFile?> GetMediaByPathAsync(string path, CancellationToken ct = default)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        await using var db = _dbFactory();
+        var media = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Path == full, ct);
+        if (media is not null) return media;
+        var lower = full.ToLowerInvariant();
+        return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Path.ToLower() == lower, ct);
+    }
+
+    /// <summary>Previous/next file in the same directory, ordered by file name.</summary>
+    public async Task<MediaFile?> GetAdjacentAsync(int mediaId, int delta, CancellationToken ct = default)
+    {
+        await using var db = _dbFactory();
+        var current = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == mediaId, ct);
+        if (current is null) return null;
+
+        var siblings = await db.MediaFiles.AsNoTracking()
+            .Where(x => x.LibraryId == current.LibraryId && x.Directory == current.Directory)
+            .OrderBy(x => x.FileName)
+            .ToListAsync(ct);
+        var idx = siblings.FindIndex(x => x.Id == mediaId);
+        var next = idx + delta;
+        if (idx < 0 || next < 0 || next >= siblings.Count) return null;
+        return siblings[next];
+    }
+
+    private static LibraryItem ToItem(MediaFile m)
+    {
+        var fraction = m.History is null
+            ? 0
+            : ResumePolicy.GetProgressFraction(m.History.Position, m.History.Duration);
+        var thumbPath = m.Thumbnail is not null && File.Exists(m.Thumbnail.Path) ? m.Thumbnail.Path : null;
+        return new LibraryItem(
+            m.Id, m.Path, m.FileName, TitleCleaner.Clean(m.FileName), m.Ext,
+            m.Duration, m.Width, m.Height, fraction, m.History?.Completed ?? false, thumbPath);
+    }
+
+    private static string NormalizeDirectory(string directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath)) return string.Empty;
+        try
+        {
+            return System.IO.Path.GetFullPath(directoryPath).TrimEnd('\\', '/');
+        }
+        catch
+        {
+            return directoryPath.TrimEnd('\\', '/');
+        }
+    }
+
     // ---------- Scanning ----------
 
     /// <summary>Full rescan of every active library folder (probe + thumbnail pass).</summary>
@@ -252,32 +435,93 @@ public sealed class MediaLibraryService : IAsyncDisposable
     private async Task ScanFolderInternalAsync(LibraryFolder folder, CancellationToken ct)
     {
         var files = EnumerateMediaFiles(folder.Path, folder.Recursive).ToList();
+        var prefix = folder.Path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+
+        await using var db = _dbFactory();
+        var existing = await db.MediaFiles
+            .Where(x => x.LibraryId == folder.LibraryId && (x.Path.StartsWith(prefix) || x.Path == folder.Path))
+            .ToListAsync(ct);
+        var byPath = existing.ToDictionary(x => x.Path, StringComparer.OrdinalIgnoreCase);
+
+        var onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var done = 0;
+        var dirty = 0;
         foreach (var file in files)
         {
             ct.ThrowIfCancellationRequested();
+            onDisk.Add(file);
             ScanProgress?.Invoke(done, files.Count, file);
-            await UpsertFileAsync(file, ct);
+
+            if (!TryReadFileInfo(file, out var fi))
+            {
+                done++;
+                continue;
+            }
+
+            if (byPath.TryGetValue(file, out var media))
+            {
+                if (media.ModifiedAt is { } mod && Math.Abs((mod - fi.LastWriteTimeUtc).TotalSeconds) < 2 &&
+                    media.Size == fi.Length && media.Duration is not null)
+                {
+                    if (media.LibraryId != folder.LibraryId || string.IsNullOrEmpty(media.Directory))
+                    {
+                        media.LibraryId = folder.LibraryId;
+                        media.Directory = ParentDirectory(file);
+                        dirty++;
+                    }
+                    done++;
+                    continue;
+                }
+                media.FileName = fi.Name;
+                media.Ext = fi.Extension;
+                media.Size = fi.Length;
+            }
+            else
+            {
+                media = new MediaFile
+                {
+                    Path = file,
+                    FileName = fi.Name,
+                    Ext = fi.Extension,
+                    Size = fi.Length,
+                    AddedAt = DateTime.Now
+                };
+                db.MediaFiles.Add(media);
+                byPath[file] = media;
+            }
+
+            media.ModifiedAt = fi.LastWriteTimeUtc;
+            media.LibraryId = folder.LibraryId;
+            media.Directory = ParentDirectory(file);
+
+            if (media.Duration is null && _probe is not null)
+            {
+                var probe = await _probe.ProbeAsync(file, ct);
+                if (probe is not null)
+                {
+                    media.Duration = probe.Duration;
+                    media.Width = probe.Width;
+                    media.Height = probe.Height;
+                    media.VideoCodec = probe.VideoCodec;
+                    media.AudioCodec = probe.AudioCodec;
+                }
+            }
+
+            dirty++;
+            if (dirty >= 40)
+            {
+                await db.SaveChangesAsync(ct);
+                dirty = 0;
+            }
             done++;
         }
-        ScanProgress?.Invoke(done, files.Count, string.Empty);
 
-        await using (var db = _dbFactory())
-        {
-            // Drop rows whose file disappeared from disk.
-            var prefix = folder.Path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
-            var stale = await db.MediaFiles
-                .Where(x => x.Path.StartsWith(prefix) || x.Path == folder.Path)
-                .ToListAsync(ct);
-            var onDisk = files.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var removed = stale.Where(m => !onDisk.Contains(m.Path)).ToList();
-            if (removed.Count > 0)
-            {
-                db.MediaFiles.RemoveRange(removed);
-                await db.SaveChangesAsync(ct);
-            }
-        }
-        LibraryChanged?.Invoke(this, EventArgs.Empty);
+        var removed = existing.Where(m => !onDisk.Contains(m.Path)).ToList();
+        if (removed.Count > 0) db.MediaFiles.RemoveRange(removed);
+        if (dirty > 0 || removed.Count > 0) await db.SaveChangesAsync(ct);
+
+        ScanProgress?.Invoke(done, files.Count, string.Empty);
+        NotifyLibraryChanged();
         _logger?.LogInformation("Scanned {Folder}: {Count} files", folder.Path, files.Count);
         StartBackgroundThumbnailGeneration();
     }
@@ -321,7 +565,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
                 await _thumbnails.EnsureThumbnailAsync(mid, path, _extractor, ct);
                 batch++;
-                if (batch % 20 == 0) LibraryChanged?.Invoke(this, EventArgs.Empty);
+                if (batch % 20 == 0) NotifyLibraryChanged();
             }
         }
         catch (Exception ex)
@@ -331,38 +575,60 @@ public sealed class MediaLibraryService : IAsyncDisposable
         finally
         {
             _thumbsRunning = false;
-            LibraryChanged?.Invoke(this, EventArgs.Empty);
+            NotifyLibraryChanged();
         }
     }
-    /// <summary>Enumerates supported media files, skipping hidden/system entries.</summary>
+
+    /// <summary>Enumerates supported media files, skipping hidden/system entries and inaccessible folders.</summary>
     public static IEnumerable<string> EnumerateMediaFiles(string root, bool recursive)
     {
-        var option = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-        IEnumerable<string> files;
-        try
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
         {
-            files = Directory.EnumerateFiles(root, "*", option);
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or DirectoryNotFoundException)
-        {
-            yield break;
-        }
+            var dir = pending.Pop();
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(dir);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or DirectoryNotFoundException)
+            {
+                continue;
+            }
 
-        foreach (var f in files)
-        {
-            var name = System.IO.Path.GetFileName(f);
-            if (name.StartsWith('.') || name.StartsWith("~$")) continue;
-            if (MediaFilePolicy.IsSupportedFile(f)) yield return f;
+            foreach (var f in files)
+            {
+                var name = System.IO.Path.GetFileName(f);
+                if (name.StartsWith('.') || name.StartsWith("~$")) continue;
+                if (MediaFilePolicy.IsSupportedFile(f)) yield return f;
+            }
+
+            if (!recursive) yield break;
+
+            try
+            {
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                    pending.Push(sub);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or DirectoryNotFoundException)
+            {
+            }
         }
     }
 
     // ---------- Incremental file ops (watcher) ----------
 
-    public async Task UpsertFileAsync(string path, CancellationToken ct = default)
+    public async Task UpsertFileAsync(string path, CancellationToken ct = default) =>
+        await UpsertFileAsync(path, libraryId: 0, ct);
+
+    public async Task UpsertFileAsync(string path, int libraryId, CancellationToken ct = default)
     {
         if (!MediaFilePolicy.IsSupportedFile(path) || !File.Exists(path)) return;
+        if (!TryReadFileInfo(path, out var fi)) return;
 
-        var fi = new FileInfo(path);
+        if (libraryId == 0) libraryId = await ResolveLibraryIdAsync(path, ct);
+
         await using var db = _dbFactory();
         var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.Path == path, ct);
 
@@ -370,7 +636,13 @@ public sealed class MediaLibraryService : IAsyncDisposable
             media.ModifiedAt is { } mod && Math.Abs((mod - fi.LastWriteTimeUtc).TotalSeconds) < 2 &&
             media.Size == fi.Length)
         {
-            return; // unchanged (thumbnails are generated in the background)
+            if (libraryId != 0 && media.LibraryId == 0)
+            {
+                media.LibraryId = libraryId;
+                media.Directory = ParentDirectory(path);
+                await db.SaveChangesAsync(ct);
+            }
+            return;
         }
 
         if (media is null)
@@ -392,8 +664,9 @@ public sealed class MediaLibraryService : IAsyncDisposable
             media.Size = fi.Length;
         }
         media.ModifiedAt = fi.LastWriteTimeUtc;
+        media.LibraryId = libraryId;
+        media.Directory = ParentDirectory(path);
 
-        // Probe technical info (duration/codec) unless the file was already indexed.
         if (media.Duration is null && _probe is not null)
         {
             var probe = await _probe.ProbeAsync(path, ct);
@@ -431,11 +704,21 @@ public sealed class MediaLibraryService : IAsyncDisposable
         media.Path = newPath;
         media.FileName = System.IO.Path.GetFileName(newPath);
         media.Ext = System.IO.Path.GetExtension(newPath);
+        media.Directory = ParentDirectory(newPath);
         media.ModifiedAt = File.Exists(newPath) ? File.GetLastWriteTimeUtc(newPath) : media.ModifiedAt;
         await db.SaveChangesAsync(ct);
     }
 
     // ---------- Watchers ----------
+
+    /// <summary>Restores file watchers for every active folder (call on startup; does not rescan).</summary>
+    public async Task StartWatchersAsync(CancellationToken ct = default)
+    {
+        await using var db = _dbFactory();
+        var folders = await db.LibraryFolders.AsNoTracking().Where(f => f.IsActive).ToListAsync(ct);
+        foreach (var folder in folders)
+            await StartWatcherAsync(folder, ct);
+    }
 
     private async Task StartWatcherAsync(LibraryFolder folder, CancellationToken ct = default)
     {
@@ -446,28 +729,60 @@ public sealed class MediaLibraryService : IAsyncDisposable
         {
             IncludeSubdirectories = folder.Recursive,
             EnableRaisingEvents = true,
-            NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.LastWrite | NotifyFilters.CreationTime
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
+            InternalBufferSize = 64 * 1024
         };
-        watcher.Created += (_, e) => _ = HandleChangeAsync(() => UpsertFileAsync(e.FullPath, CancellationToken.None));
-        watcher.Changed += (_, e) => _ = HandleChangeAsync(() => UpsertFileAsync(e.FullPath, CancellationToken.None));
-        watcher.Deleted += (_, e) => _ = HandleChangeAsync(() => RemoveFileAsync(e.FullPath, CancellationToken.None));
-        watcher.Renamed += (_, e) => _ = HandleChangeAsync(() => RenameFileAsync(e.OldFullPath, e.FullPath, CancellationToken.None));
+        var libraryId = folder.LibraryId;
+        watcher.Created += (_, e) => QueueChange(e.FullPath, token => UpsertFileAsync(e.FullPath, libraryId, token));
+        watcher.Changed += (_, e) => QueueChange(e.FullPath, token => UpsertFileAsync(e.FullPath, libraryId, token));
+        watcher.Deleted += (_, e) => QueueChange(e.FullPath, token => RemoveFileAsync(e.FullPath, token));
+        watcher.Renamed += (_, e) => QueueChange(e.FullPath, token => RenameFileAsync(e.OldFullPath, e.FullPath, token));
         watcher.Error += (_, _) => _logger?.LogWarning("FileSystemWatcher error on {Folder}", folder.Path);
 
         _watchers[folder.Id] = watcher;
         await Task.CompletedTask;
     }
 
-    private async Task HandleChangeAsync(Func<Task> action)
+    private void QueueChange(string path, Func<CancellationToken, Task> action)
+    {
+        CancellationTokenSource cts;
+        lock (_debounceLock)
+        {
+            if (_debounce.TryGetValue(path, out var prev))
+            {
+                prev.Cancel();
+                prev.Dispose();
+            }
+            cts = new CancellationTokenSource();
+            _debounce[path] = cts;
+        }
+
+        _ = HandleChangeAsync(path, action, cts);
+    }
+
+    private async Task HandleChangeAsync(string path, Func<CancellationToken, Task> action, CancellationTokenSource cts)
     {
         try
         {
-            await action();
-            LibraryChanged?.Invoke(this, EventArgs.Empty);
+            await Task.Delay(500, cts.Token);
+            await action(cts.Token);
+            NotifyLibraryChanged();
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "Library watcher handler failed");
+        }
+        finally
+        {
+            lock (_debounceLock)
+            {
+                if (_debounce.TryGetValue(path, out var cur) && ReferenceEquals(cur, cts))
+                    _debounce.Remove(path);
+            }
+            cts.Dispose();
         }
     }
 
@@ -481,11 +796,87 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    private void NotifyLibraryChanged()
+    {
+        _changedCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _changedCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300, cts.Token);
+                LibraryChanged?.Invoke(this, EventArgs.Empty);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    private async Task<int> ResolveLibraryIdAsync(string path, CancellationToken ct)
+    {
+        await using var db = _dbFactory();
+        var folders = await db.LibraryFolders.AsNoTracking().ToListAsync(ct);
+        string full;
+        try { full = System.IO.Path.GetFullPath(path); }
+        catch { full = path; }
+
+        LibraryFolder? best = null;
+        foreach (var folder in folders)
+        {
+            var root = folder.Path.TrimEnd('\\', '/');
+            if (!full.Equals(root, StringComparison.OrdinalIgnoreCase) &&
+                !full.StartsWith(root + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (best is null || folder.Path.Length > best.Path.Length) best = folder;
+        }
+        return best?.LibraryId ?? 0;
+    }
+
+    private static string ParentDirectory(string path)
+    {
+        try
+        {
+            return System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? string.Empty;
+        }
+        catch
+        {
+            return System.IO.Path.GetDirectoryName(path) ?? string.Empty;
+        }
+    }
+
+    private static bool TryReadFileInfo(string path, out FileInfo info)
+    {
+        try
+        {
+            info = new FileInfo(path);
+            return info.Exists;
+        }
+        catch
+        {
+            info = null!;
+            return false;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+    public void Dispose()
     {
         _thumbCts?.Cancel();
+        _changedCts?.Cancel();
+        lock (_debounceLock)
+        {
+            foreach (var cts in _debounce.Values) cts.Cancel();
+        }
         foreach (var id in _watchers.Keys.ToList()) StopWatcher(id);
-        _scanGate.Dispose();
-        await Task.CompletedTask;
+        try { _scanGate.Dispose(); } catch { }
     }
 }

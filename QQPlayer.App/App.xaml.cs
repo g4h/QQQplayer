@@ -86,17 +86,32 @@ public partial class App : Application
         player.ApplyBaseOptions();
         player.Initialize();
         var pipeline = new EnhancementPipeline(player, Logger);
+        var saved = settingsStore.Load();
+        pipeline.DecodeMode = saved.DecodeMode switch
+        {
+            "nvdec" => HwDecMode.Nvdec,
+            "d3d11va" => HwDecMode.D3d11Va,
+            "software" => HwDecMode.Software,
+            _ => HwDecMode.Auto
+        };
+        pipeline.UpscaleEnabled = saved.UpscaleEnabled;
+        pipeline.HdrEnabled = saved.HdrEnabled;
+        pipeline.Interpolation = (InterpolationLevel)saved.InterpolationLevel;
+        pipeline.ApplyDecodeMode();
+        player.SetVolume(saved.Volume);
         var playbackManager = new PlaybackManager(player, pipeline, history, Logger);
 
         // ---- Core ----
         var probe = new MpvMediaProbe(Logger);
         var extractor = new MpvThumbnailExtractor(Logger);
         var library = new MediaLibraryService(dbFactory, thumbnails, probe, extractor, Logger);
-        // Re-add persisted library folders so watchers come back up after restart.
-        _ = RestoreLibraryFoldersAsync(library);
+        Services = new ServiceLocator();
+        Services.Register(() => probe);
+        Services.Register(() => extractor);
+        // Restore watchers only — a full rescan is explicit (toolbar button).
+        _ = RestoreLibraryAsync(library);
 
         // ---- Services ----
-        Services = new ServiceLocator();
         Services.Register(() => loggerFactory);
         Services.Register(() => settingsStore);
         Services.Register(() => history);
@@ -104,8 +119,8 @@ public partial class App : Application
         Services.Register(() => library);
         Services.Register(() => playbackManager);
         var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        Services.Register(() => new LibraryViewModel(library, dispatcherQueue));
-        Services.Register(() => new PlayerViewModel(playbackManager, dispatcherQueue, settingsStore));
+        Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, dispatcherQueue));
+        Services.Register(() => new PlayerViewModel(playbackManager, library, dispatcherQueue, settingsStore));
         Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, dispatcherQueue));
         Services.Register(() => new VideoSurfaceHost());
 
@@ -113,6 +128,7 @@ public partial class App : Application
         _window = new MainWindow();
         MainWindowInstance = (MainWindow)_window;
         Services.Resolve<VideoSurfaceHost>().Create(MainWindowInstance.Hwnd);
+        _window.Closed += OnWindowClosed;
         _window.Activate();
 
         // Self-test: --autoplay "<path>" drives the real playback path (diagnostics).
@@ -127,15 +143,43 @@ public partial class App : Application
         }
     }
 
-    private static async Task RestoreLibraryFoldersAsync(MediaLibraryService library)
+    private static async Task RestoreLibraryAsync(MediaLibraryService library)
     {
         try
         {
-            await library.RescanLibraryAsync();
+            await library.StartWatchersAsync();
+            library.StartBackgroundThumbnailGeneration();
         }
         catch (Exception ex)
         {
-            Logger?.LogWarning(ex, "Initial library scan failed");
+            Logger?.LogWarning(ex, "Failed to restore library watchers");
         }
+    }
+
+    private static void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        // Tear down off the UI thread. Sync-over-async here deadlocks the dispatcher
+        // and the process never actually exits.
+        try
+        {
+            Task.Run(Teardown).Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception ex)
+        {
+            Logger?.LogWarning(ex, "Shutdown timed out or failed");
+        }
+    }
+
+    private static void Teardown()
+    {
+        try { Services.Resolve<PlaybackManager>().Dispose(); }
+        catch (Exception ex) { Logger?.LogWarning(ex, "Playback dispose failed"); }
+
+        try { Services.Resolve<MediaLibraryService>().Dispose(); }
+        catch (Exception ex) { Logger?.LogWarning(ex, "Library dispose failed"); }
+
+        try { Services.Resolve<MpvMediaProbe>().Dispose(); } catch { }
+        try { Services.Resolve<MpvThumbnailExtractor>().Dispose(); } catch { }
+        try { Services.Resolve<VideoSurfaceHost>().Dispose(); } catch { }
     }
 }

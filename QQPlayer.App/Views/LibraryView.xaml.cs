@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -19,30 +18,60 @@ public sealed partial class LibraryView : Page
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        BindViewModel();
+        ShowLibrary(MainWindow.Instance?.CurrentLibraryId ?? 0);
+    }
+
+    /// <summary>Switch the visible library without requiring a new page instance.</summary>
+    public void ShowLibrary(int libraryId)
+    {
+        BindViewModel();
+        _vm.ResetForLibrary(libraryId);
+        SearchBox.Text = _vm.SearchText;
+        _ = _vm.LoadCurrentDirectoryAsync();
+        RefreshChrome();
+        ApplyViewMode();
+    }
+
+    private void BindViewModel()
+    {
+        if (_vm is not null) return;
         _vm = App.Services.Resolve<LibraryViewModel>();
-        _vm.ResetForLibrary(MainWindow.Instance?.CurrentLibraryId ?? 0);
         DataContext = _vm;
-        PosterGrid.ItemsSource = _vm.Items;
+        PosterList.ItemsSource = _vm.Items;
         FlatList.ItemsSource = _vm.Items;
         DirList.ItemsSource = _vm.SubDirectories;
+        ContinueList.ItemsSource = _vm.ContinueWatching;
+        BreadcrumbList.ItemsSource = _vm.Breadcrumbs;
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.PlayRequested -= OnPlayRequested;
         _vm.PlayRequested += OnPlayRequested;
-        _ = _vm.LoadCurrentDirectoryAsync();
-        RefreshBreadcrumb();
+        _vm.OpenFileRequested -= OnOpenFileRequested;
+        _vm.OpenFileRequested += OnOpenFileRequested;
+        _vm.ContentUpdated -= OnContentUpdated;
+        _vm.ContentUpdated += OnContentUpdated;
+    }
+
+    private void OnContentUpdated()
+    {
+        RefreshChrome();
+        ApplyViewMode();
     }
 
     private void OnPlayRequested(LibraryItemViewModel item) => MainWindow.Instance?.PlayItem(item);
+
+    private void OnOpenFileRequested() => MainWindow.Instance?.OpenFilePicker();
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
         {
             case nameof(LibraryViewModel.IsEmpty):
-                EmptyState.Visibility = _vm.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-                break;
             case nameof(LibraryViewModel.IsGridView):
+            case nameof(LibraryViewModel.ShowContinueWatching):
+            case nameof(LibraryViewModel.IsSearching):
+                RefreshChrome();
                 ApplyViewMode();
                 break;
             case nameof(LibraryViewModel.IsScanning):
@@ -55,23 +84,39 @@ public sealed partial class LibraryView : Page
                 break;
             case nameof(LibraryViewModel.Breadcrumb):
             case nameof(LibraryViewModel.CanGoUp):
-                RefreshBreadcrumb();
+                RefreshChrome();
+                break;
+            case nameof(LibraryViewModel.SearchText):
+                if (SearchBox.Text != _vm.SearchText) SearchBox.Text = _vm.SearchText;
                 break;
         }
     }
 
-    private void RefreshBreadcrumb()
+    private void RefreshChrome()
     {
-        BreadcrumbText.Text = _vm.Breadcrumb;
         UpButton.Visibility = _vm.CanGoUp ? Visibility.Visible : Visibility.Collapsed;
+        ContinuePanel.Visibility = _vm.ShowContinueWatching ? Visibility.Visible : Visibility.Collapsed;
+        EmptyState.Visibility = _vm.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+        EmptyTitle.Text = _vm.IsSearching ? "没有匹配的视频" : "此目录为空";
+        LibraryScroller.Visibility = _vm.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
         DirList.Visibility = _vm.SubDirectories.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var showFiles = _vm.Items.Count > 0;
+        PosterList.Visibility = showFiles && _vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
+        FlatList.Visibility = showFiles && !_vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyViewMode()
     {
-        PosterGrid.Visibility = _vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
-        FlatList.Visibility = _vm.IsGridView ? Visibility.Collapsed : Visibility.Visible;
         ViewToggleIcon.Glyph = _vm.IsGridView ? "\uE8FD" : "\uE8E9";
+        var showFiles = _vm.Items.Count > 0;
+        PosterList.Visibility = showFiles && _vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
+        FlatList.Visibility = showFiles && !_vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_vm is null) return;
+        _vm.SearchText = SearchBox.Text;
     }
 
     private async void OnAddFolderClick(object sender, RoutedEventArgs e)
@@ -91,6 +136,8 @@ public sealed partial class LibraryView : Page
         await _vm.LoadCurrentDirectoryAsync();
     }
 
+    private void OnOpenFileClick(object sender, RoutedEventArgs e) => _vm.RequestOpenFile();
+
     private async void OnRescanClick(object sender, RoutedEventArgs e) => await _vm.RescanAsync();
 
     private void OnViewToggleClick(object sender, RoutedEventArgs e)
@@ -99,24 +146,96 @@ public sealed partial class LibraryView : Page
         ApplyViewMode();
     }
 
-    private async void OnDirectoryClick(object sender, ItemClickEventArgs e)
+    private async void OnDirectoryButtonClick(object sender, RoutedEventArgs e)
     {
-        if (e.ClickedItem is DirectoryEntry dir)
-        {
-            await _vm.NavigateToAsync(dir.FullPath);
-        }
+        if (sender is Button { Tag: string path } && !string.IsNullOrEmpty(path))
+            await _vm.NavigateToAsync(path);
     }
 
-    private async void OnNavigateUpClick(object sender, RoutedEventArgs e)
+    private void OnFolderMenuOpening(object sender, object e)
     {
-        await _vm.NavigateUpAsync();
+        if (sender is not MenuFlyout flyout) return;
+        var path = (flyout.Target as FrameworkElement)?.Tag as string;
+        var hidden = _vm.SubDirectories.FirstOrDefault(d => d.FullPath == path)?.IsHidden == true;
+        flyout.Items.Clear();
+        if (hidden)
+        {
+            var unhide = new MenuFlyoutItem { Text = "取消隐藏", Tag = path };
+            unhide.Click += OnUnhideFolderClick;
+            flyout.Items.Add(unhide);
+        }
+        else
+        {
+            var hide = new MenuFlyoutItem { Text = "隐藏", Tag = path };
+            hide.Click += OnHideFolderClick;
+            flyout.Items.Add(hide);
+        }
+        var del = new MenuFlyoutItem { Text = "删除", Tag = path };
+        del.Click += OnDeleteFolderClick;
+        flyout.Items.Add(del);
+    }
+
+    private async void OnHideFolderClick(object sender, RoutedEventArgs e)
+    {
+        var path = FolderPathFrom(sender);
+        if (path is null) return;
+        await _vm.HideDirectoryAsync(path);
+    }
+
+    private async void OnUnhideFolderClick(object sender, RoutedEventArgs e)
+    {
+        var path = FolderPathFrom(sender);
+        if (path is null) return;
+        await _vm.UnhideDirectoryAsync(path);
+    }
+
+    private async void OnDeleteFolderClick(object sender, RoutedEventArgs e)
+    {
+        var path = FolderPathFrom(sender);
+        if (path is null) return;
+        var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+        var dialog = new ContentDialog
+        {
+            Title = "从媒体库删除",
+            Content = $"从媒体库移除「{name}」？磁盘上的文件不会删除。",
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        await _vm.DeleteDirectoryAsync(path);
+    }
+
+    private static string? FolderPathFrom(object sender)
+    {
+        if (sender is MenuFlyoutItem { Tag: string tagged } && !string.IsNullOrEmpty(tagged))
+            return tagged;
+        if (sender is MenuFlyoutItem item
+            && item.Parent is MenuFlyout flyout
+            && flyout.Target is FrameworkElement { Tag: string path }
+            && !string.IsNullOrEmpty(path))
+            return path;
+        return null;
+    }
+
+    private async void OnBreadcrumbClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string path })
+            await _vm.NavigateToAsync(path);
+    }
+
+    private async void OnNavigateUpClick(object sender, RoutedEventArgs e) => await _vm.NavigateUpAsync();
+
+    private void OnPosterClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: LibraryItemViewModel item })
+            _vm.OnItemActivated(item);
     }
 
     private void OnItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is LibraryItemViewModel item)
-        {
             _vm.OnItemActivated(item);
-        }
     }
 }

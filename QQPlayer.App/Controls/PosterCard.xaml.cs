@@ -39,16 +39,25 @@ public sealed partial class PosterCard : UserControl
         Item.PropertyChanged += OnItemPropertyChanged;
 
         RefreshThumbnail();
-        Progress.Visibility = Item.ProgressFraction > 0 ? Visibility.Visible : Visibility.Collapsed;
-        PlayingBadge.Visibility = Item.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
+        RefreshBadges();
     }
 
     private void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(LibraryItemViewModel.ThumbnailPath))
-        {
             RefreshThumbnail();
-        }
+        else if (e.PropertyName is nameof(LibraryItemViewModel.ProgressFraction)
+                 or nameof(LibraryItemViewModel.IsPlaying)
+                 or nameof(LibraryItemViewModel.Completed))
+            RefreshBadges();
+    }
+
+    private void RefreshBadges()
+    {
+        if (Item is null) return;
+        Progress.Visibility = Item.ProgressFraction > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Progress.Value = Item.ProgressFraction;
+        PlayingBadge.Visibility = Item.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshThumbnail()
@@ -58,13 +67,18 @@ public sealed partial class PosterCard : UserControl
         {
             try
             {
-                var bmp = new BitmapImage(new Uri(Item.ThumbnailPath));
+                var bmp = new BitmapImage
+                {
+                    DecodePixelWidth = 400,
+                    CreateOptions = BitmapCreateOptions.IgnoreImageCache
+                };
                 bmp.ImageFailed += (_, _) => ShowPlaceholder();
                 bmp.ImageOpened += (_, _) =>
                 {
                     ThumbnailImage.Visibility = Visibility.Visible;
                     Placeholder.Visibility = Visibility.Collapsed;
                 };
+                bmp.UriSource = new Uri(Item.ThumbnailPath);
                 ThumbnailImage.Source = bmp;
             }
             catch

@@ -80,6 +80,10 @@ namespace QQPlayer.Data.Migrations
                     b.Property<string>("AudioCodec")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Directory")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<double?>("Duration")
                         .HasColumnType("REAL");
 
@@ -92,6 +96,9 @@ namespace QQPlayer.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("Height")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LibraryId")
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("ModifiedAt")
@@ -115,7 +122,33 @@ namespace QQPlayer.Data.Migrations
                     b.HasIndex("Path")
                         .IsUnique();
 
+                    b.HasIndex("LibraryId", "Directory");
+
                     b.ToTable("MediaFile", (string)null);
+                });
+
+            modelBuilder.Entity("QQPlayer.Data.Entities.HiddenFolder", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("HiddenAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LibraryId", "Path")
+                        .IsUnique();
+
+                    b.ToTable("HiddenFolder", (string)null);
                 });
 
             modelBuilder.Entity("QQPlayer.Data.Entities.MediaFolder", b =>

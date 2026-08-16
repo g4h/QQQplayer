@@ -4,7 +4,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:QQPlayer.App.Controls"
-    xmlns:vm="using:QQPlayer.App.ViewModels">
+    xmlns:vm="using:QQPlayer.App.ViewModels"
+    NavigationCacheMode="Required">
 
     <Grid Padding="24,16" RowSpacing="12">
         <Grid.RowDefinitions>
@@ -28,6 +29,17 @@
                 <TextBlock x:Name="ScanText" VerticalAlignment="Center" Foreground="#88FFFFFF" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <TextBox
+                    x:Name="SearchBox"
+                    Width="220"
+                    PlaceholderText="搜索标题或文件名"
+                    TextChanged="OnSearchTextChanged" />
+                <Button x:Name="OpenFileButton" Click="OnOpenFileClick" ToolTipService.ToolTip="打开文件">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8E5;" FontFamily="Segoe Fluent Icons" FontSize="14" />
+                        <TextBlock Text="打开文件" />
+                    </StackPanel>
+                </Button>
                 <Button x:Name="AddFolderButton" Click="OnAddFolderClick">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="14" />
@@ -53,92 +65,170 @@
                     Background="Transparent" BorderThickness="0" Padding="6" ToolTipService.ToolTip="返回上级目录">
                 <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="14" />
             </Button>
-            <TextBlock x:Name="BreadcrumbText" Grid.Column="1" VerticalAlignment="Center"
-                       FontSize="13" Foreground="#AAFFFFFF" TextTrimming="CharacterEllipsis" />
+            <ItemsControl x:Name="BreadcrumbList" Grid.Column="1" VerticalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="4" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BreadcrumbSegment">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <Button
+                                Content="{Binding Title}"
+                                Tag="{Binding Path=Path}"
+                                Click="OnBreadcrumbClick"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="4,2"
+                                FontSize="13"
+                                Foreground="#AAFFFFFF" />
+                            <TextBlock Text="/" Foreground="#66FFFFFF" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </Grid>
 
-        <!-- Sub-directories -->
-        <GridView
-            Grid.Row="2"
-            x:Name="DirList"
-            SelectionMode="None"
-            IsItemClickEnabled="True"
-            ItemClick="OnDirectoryClick"
-            Visibility="Collapsed">
-            <GridView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="6" />
-                </ItemsPanelTemplate>
-            </GridView.ItemsPanel>
-            <GridView.ItemTemplate>
-                <DataTemplate x:DataType="vm:DirectoryEntry">
-                    <StackPanel Width="140" Padding="8" Spacing="6" Background="#22FFFFFF" CornerRadius="8" Margin="0,0,8,8">
-                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="48" Foreground="#FFD6A94B" />
-                        <TextBlock Text="{x:Bind Name}" FontSize="13" TextTrimming="CharacterEllipsis" MaxLines="2" />
-                    </StackPanel>
-                </DataTemplate>
-            </GridView.ItemTemplate>
-        </GridView>
+        <!-- Continue watching -->
+        <StackPanel Grid.Row="2" x:Name="ContinuePanel" Visibility="Collapsed" Spacing="8">
+            <TextBlock Text="继续观看" FontSize="16" FontWeight="SemiBold" />
+            <GridView
+                x:Name="ContinueList"
+                SelectionMode="None"
+                IsItemClickEnabled="True"
+                ItemClick="OnItemClick"
+                Height="200">
+                <GridView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="1" ItemWidth="180" ItemHeight="190" />
+                    </ItemsPanelTemplate>
+                </GridView.ItemsPanel>
+                <GridView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                        <controls:PosterCard Item="{x:Bind}" Width="160" Height="180" />
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
+        </StackPanel>
 
-        <!-- Empty state -->
+        <!-- One vertical scroller: folders + files wrap to the window width, then grow downward. -->
+        <ScrollViewer
+            Grid.Row="3"
+            x:Name="LibraryScroller"
+            HorizontalScrollMode="Disabled"
+            HorizontalScrollBarVisibility="Disabled"
+            VerticalScrollBarVisibility="Auto"
+            VerticalScrollMode="Auto">
+            <StackPanel Spacing="16" Padding="0,8,0,24">
+                <ItemsRepeater x:Name="DirList">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout
+                            MinItemWidth="148"
+                            MinItemHeight="118"
+                            MinColumnSpacing="8"
+                            MinRowSpacing="8"
+                            ItemsStretch="Fill"
+                            ItemsJustification="Start" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DirectoryEntry">
+                            <Button
+                                Click="OnDirectoryButtonClick"
+                                Tag="{x:Bind FullPath}"
+                                MinWidth="148"
+                                Height="118"
+                                Margin="0,0,8,8"
+                                Padding="8"
+                                Background="#22FFFFFF"
+                                BorderThickness="0"
+                                CornerRadius="8"
+                                HorizontalAlignment="Stretch"
+                                Opacity="{x:Bind TileOpacity}">
+                                <Button.ContextFlyout>
+                                    <MenuFlyout Opening="OnFolderMenuOpening">
+                                        <MenuFlyoutItem Text="隐藏" Click="OnHideFolderClick" />
+                                        <MenuFlyoutItem Text="删除" Click="OnDeleteFolderClick" />
+                                    </MenuFlyout>
+                                </Button.ContextFlyout>
+                                <StackPanel Spacing="6" HorizontalAlignment="Stretch">
+                                    <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="40" Foreground="#FFD6A94B" HorizontalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind Name}" FontSize="13" TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="2" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+
+                <ItemsRepeater x:Name="PosterList">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout
+                            MinItemWidth="200"
+                            MinItemHeight="290"
+                            MinColumnSpacing="12"
+                            MinRowSpacing="12"
+                            ItemsStretch="None"
+                            ItemsJustification="Start" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                            <Button
+                                Click="OnPosterClick"
+                                Tag="{x:Bind}"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="0"
+                                HorizontalAlignment="Left">
+                                <controls:PosterCard Item="{x:Bind}" />
+                            </Button>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+
+                <ItemsRepeater x:Name="FlatList" Visibility="Collapsed">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Orientation="Vertical" Spacing="0" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                            <Button
+                                Click="OnPosterClick"
+                                Tag="{x:Bind}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="0">
+                                <Grid Padding="12,10" ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="90" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="{StaticResource AccentBrush}" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Path=Path}" FontSize="11" Foreground="#88FFFFFF" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <ProgressBar Grid.Column="2" Width="120" Height="3" Maximum="1"
+                                                 Value="{Binding ProgressFraction}" VerticalAlignment="Center"
+                                                 Foreground="{StaticResource AccentBrush}" Background="#33FFFFFF" />
+                                    <TextBlock Grid.Column="3" Text="{Binding DurationText}" HorizontalAlignment="Right" Foreground="#AAFFFFFF" />
+                                </Grid>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </StackPanel>
+        </ScrollViewer>
+
         <Grid Grid.Row="3" x:Name="EmptyState" Visibility="Collapsed" Margin="0,24,0,0">
-            <StackPanel HorizontalAlignment="Center" Spacing="12">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
                 <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="48" Foreground="#66FFFFFF" HorizontalAlignment="Center" />
-                <TextBlock Text="此目录为空" FontSize="20" HorizontalAlignment="Center" />
-                <TextBlock Text="点击「添加文件夹」把本地视频目录加入媒体库" Foreground="#88FFFFFF" HorizontalAlignment="Center" />
+                <TextBlock x:Name="EmptyTitle" Text="此目录为空" FontSize="20" HorizontalAlignment="Center" />
+                <TextBlock Text="点击「添加文件夹」把本地视频目录加入媒体库，或拖放文件到窗口播放" Foreground="#88FFFFFF" HorizontalAlignment="Center" />
             </StackPanel>
         </Grid>
-
-        <!-- Poster grid -->
-        <GridView
-            Grid.Row="3"
-            x:Name="PosterGrid"
-            SelectionMode="None"
-            IsItemClickEnabled="True"
-            ItemClick="OnItemClick"
-            Padding="0,8,0,24">
-            <GridView.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="8" ItemWidth="200" ItemHeight="290" />
-                </ItemsPanelTemplate>
-            </GridView.ItemsPanel>
-            <GridView.ItemTemplate>
-                <DataTemplate x:DataType="vm:LibraryItemViewModel">
-                    <controls:PosterCard Item="{x:Bind}" />
-                </DataTemplate>
-            </GridView.ItemTemplate>
-        </GridView>
-
-        <!-- Flat list -->
-        <ListView
-            Grid.Row="3"
-            x:Name="FlatList"
-            SelectionMode="None"
-            IsItemClickEnabled="True"
-            ItemClick="OnItemClick"
-            Visibility="Collapsed"
-            Padding="0,8,0,24">
-            <ListView.ItemTemplate>
-                <DataTemplate x:DataType="vm:LibraryItemViewModel">
-                    <Grid Padding="12,10" ColumnSpacing="16" Background="Transparent">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="90" />
-                        </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="{StaticResource AccentBrush}" />
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding Path}" FontSize="11" Foreground="#88FFFFFF" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                        <ProgressBar Grid.Column="2" Width="120" Height="3" Maximum="1"
-                                     Value="{Binding ProgressFraction}" VerticalAlignment="Center"
-                                     Foreground="{StaticResource AccentBrush}" Background="#33FFFFFF" />
-                        <TextBlock Grid.Column="3" Text="{Binding DurationText}" HorizontalAlignment="Right" Foreground="#AAFFFFFF" />
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
     </Grid>
 </Page>

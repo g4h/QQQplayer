@@ -19,8 +19,14 @@ public sealed class VideoSurfaceHost : IDisposable
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_MOUSEWHEEL = 0x020A;
+    private const int WM_SETCURSOR = 0x0020;
     private const int WM_MOUSEACTIVATE = 0x0021;
     private const int MA_NOACTIVATE = 3;
+    private const int HTCLIENT = 1;
+    private const uint CS_DBLCLKS = 0x0008;
+    private const int IDC_ARROW = 32512;
+    private const int BLACK_BRUSH = 4;
+    private const string VideoClassName = "QplayerVideoSurface";
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
@@ -31,8 +37,13 @@ public sealed class VideoSurfaceHost : IDisposable
     private IntPtr _video;
     private WndProcDelegate? _proc;
     private IntPtr _baseProc;
+    private IntPtr _arrowCursor;
     private bool _attached;
     private bool _visible;
+    private int _x, _y, _w, _h;
+    private int _lastMouseX = int.MinValue, _lastMouseY = int.MinValue;
+    private static bool _classRegistered;
+    private static WndProcDelegate? _classProc;
 
     public event Action? MouseMove;
     public event Action? Click;
@@ -48,9 +59,11 @@ public sealed class VideoSurfaceHost : IDisposable
         if (_video != IntPtr.Zero) return;
         _owner = ownerHwnd;
 
+        EnsureVideoClass();
+        _arrowCursor = LoadCursor(IntPtr.Zero, new IntPtr(IDC_ARROW));
         _video = CreateWindowEx(
-            WS_EX_NOACTIVATE, "STATIC", null, WS_POPUP,
-            0, 0, 640, 360, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            WS_EX_NOACTIVATE, VideoClassName, null, WS_POPUP,
+            0, 0, 640, 360, IntPtr.Zero, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
         if (_video == IntPtr.Zero)
             throw new InvalidOperationException("CreateWindowEx failed for video surface");
 
@@ -76,13 +89,21 @@ public sealed class VideoSurfaceHost : IDisposable
     public void PositionOnScreen(int screenX, int screenY, int width, int height)
     {
         if (_video == IntPtr.Zero) return;
-        SetWindowPos(_video, IntPtr.Zero, screenX, screenY, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (_visible && _x == screenX && _y == screenY && _w == width && _h == height)
+            return;
+        _x = screenX;
+        _y = screenY;
+        _w = width;
+        _h = height;
+        var flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        if (!_visible) flags |= SWP_SHOWWINDOW;
+        SetWindowPos(_video, IntPtr.Zero, screenX, screenY, width, height, flags);
         _visible = true;
     }
 
     public void Show()
     {
-        if (_video == IntPtr.Zero) return;
+        if (_video == IntPtr.Zero || _visible) return;
         ShowWindow(_video, 5);
         _visible = true;
     }
@@ -93,6 +114,7 @@ public sealed class VideoSurfaceHost : IDisposable
         if (_video == IntPtr.Zero) return;
         SetWindowPos(_video, IntPtr.Zero, -32000, -32000, 640, 360, SWP_NOZORDER | SWP_NOACTIVATE);
         _visible = false;
+        _x = _y = _w = _h = int.MinValue;
     }
 
     public bool IsVisible => _visible;
@@ -105,15 +127,50 @@ public sealed class VideoSurfaceHost : IDisposable
         return (pt.X, pt.Y);
     }
 
+    private static void EnsureVideoClass()
+    {
+        if (_classRegistered) return;
+        _classProc = (hWnd, msg, wParam, lParam) => DefWindowProc(hWnd, msg, wParam, lParam);
+        var wc = new WNDCLASSEX
+        {
+            cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
+            style = CS_DBLCLKS,
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_classProc),
+            hInstance = GetModuleHandle(null),
+            hCursor = LoadCursor(IntPtr.Zero, new IntPtr(IDC_ARROW)),
+            hbrBackground = GetStockObject(BLACK_BRUSH),
+            lpszClassName = VideoClassName
+        };
+        if (RegisterClassEx(ref wc) == 0)
+        {
+            var err = Marshal.GetLastWin32Error();
+            if (err != 1410) // ERROR_CLASS_ALREADY_EXISTS
+                throw new InvalidOperationException($"RegisterClassEx failed for video surface ({err})");
+        }
+        _classRegistered = true;
+    }
+
     private IntPtr VideoWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (msg == WM_MOUSEACTIVATE) return new IntPtr(MA_NOACTIVATE);
+        if (msg == WM_SETCURSOR && (unchecked((short)(long)lParam) == HTCLIENT))
+        {
+            if (_arrowCursor != IntPtr.Zero) SetCursor(_arrowCursor);
+            return new IntPtr(1);
+        }
 
         switch (msg)
         {
             case WM_MOUSEMOVE:
+            {
+                var mx = unchecked((short)(long)lParam);
+                var my = unchecked((short)((long)lParam >> 16));
+                if (mx == _lastMouseX && my == _lastMouseY) break;
+                _lastMouseX = mx;
+                _lastMouseY = my;
                 MouseMove?.Invoke();
                 break;
+            }
             case WM_LBUTTONDOWN:
                 Click?.Invoke();
                 break;
@@ -152,6 +209,23 @@ public sealed class VideoSurfaceHost : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WNDCLASSEX
+    {
+        public uint cbSize;
+        public uint style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public IntPtr hIconSm;
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr CreateWindowEx(uint exStyle, string className, string? windowName,
         uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
@@ -177,4 +251,22 @@ public sealed class VideoSurfaceHost : IDisposable
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern ushort RegisterClassEx(ref WNDCLASSEX lpwcx);
+
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
+    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr hCursor);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr GetStockObject(int fnObject);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
 }

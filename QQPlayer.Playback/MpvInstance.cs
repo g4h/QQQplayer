@@ -18,6 +18,7 @@ public sealed class MpvInstance : IDisposable
     private volatile bool _running;
     private ulong _nextObservationId = 1;
     private readonly Dictionary<ulong, (string Name, Action<PropertyChange>)> _observations = new();
+    private readonly object _obsLock = new();
     private readonly ILogger? _logger;
 
     /// <summary>Raw mpv handle. Invalid when disposed.</summary>
@@ -128,10 +129,16 @@ public sealed class MpvInstance : IDisposable
                 _ => null
             };
         }
-        if (name is not null && _observations.TryGetValue(evt.ReplyUserdata, out var obs))
+        Action<PropertyChange>? handler = null;
+        if (name is not null)
         {
-            obs.Item2(new PropertyChange(name, prop.Format, value));
+            lock (_obsLock)
+            {
+                if (_observations.TryGetValue(evt.ReplyUserdata, out var obs))
+                    handler = obs.Item2;
+            }
         }
+        handler?.Invoke(new PropertyChange(name!, prop.Format, value));
     }
 
     /// <summary>Event pump lifecycle callbacks (invoked on the pump thread).</summary>
@@ -143,8 +150,12 @@ public sealed class MpvInstance : IDisposable
     /// <summary>Observes a property; handler fires on the event pump thread.</summary>
     public ulong Observe(string name, int format, Action<PropertyChange> handler)
     {
-        var id = _nextObservationId++;
-        _observations[id] = (name, handler);
+        ulong id;
+        lock (_obsLock)
+        {
+            id = _nextObservationId++;
+            _observations[id] = (name, handler);
+        }
         MpvNative.mpv_observe_property(_handle, id, name, format);
         return id;
     }
@@ -153,7 +164,7 @@ public sealed class MpvInstance : IDisposable
     {
         if (id == 0) return;
         MpvNative.mpv_unobserve_property(_handle, id);
-        _observations.Remove(id);
+        lock (_obsLock) _observations.Remove(id);
     }
 
     // ---------- Commands ----------

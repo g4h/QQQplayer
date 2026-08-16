@@ -12,6 +12,7 @@ public partial class LibraryFolderViewModel : ObservableObject
 {
     public int Id { get; init; }
     public string Path { get; init; } = string.Empty;
+    public string LibraryName { get; init; } = string.Empty;
 
     [ObservableProperty]
     private bool recursive;
@@ -29,11 +30,21 @@ public partial class SettingsViewModel : ObservableObject
     private readonly DispatcherQueue _dispatcher;
 
     public ObservableCollection<LibraryFolderViewModel> Folders { get; } = new();
+    public ObservableCollection<HiddenFolderViewModel> HiddenFolders { get; } = new();
+
+    public sealed class HiddenFolderViewModel
+    {
+        public int LibraryId { get; init; }
+        public string Path { get; init; } = string.Empty;
+        public string Name => System.IO.Path.GetFileName(Path.TrimEnd('\\', '/'));
+    }
 
     public bool HasNvidiaGpu => GpuInfo.HasNvidiaGpu();
     public string GpuSummary => GpuInfo.GetAdapterSummary();
-    public bool InterpolationEngineAvailable => _playback.Pipeline.InterpolationEngine.IsAvailable;
-    public string InterpolationEngineName => _playback.Pipeline.InterpolationEngine.Name;
+    public bool InterpolationEngineAvailable => true;
+    public string InterpolationEngineName => "mpv 运动插帧";
+    public bool RifeAvailable => _playback.Pipeline.InterpolationEngine.IsAvailable;
+    public string RifeEngineName => _playback.Pipeline.InterpolationEngine.Name;
 
     [ObservableProperty]
     private int decodeModeIndex;
@@ -42,10 +53,16 @@ public partial class SettingsViewModel : ObservableObject
     private bool upscaleEnabled;
 
     [ObservableProperty]
+    private bool hdrEnabled;
+
+    [ObservableProperty]
     private int interpolationLevel;
 
     [ObservableProperty]
     private bool compatibilityMode;
+
+    [ObservableProperty]
+    private bool showHiddenFolders;
 
     public event Action? AddFolderRequested;
 
@@ -67,37 +84,69 @@ public partial class SettingsViewModel : ObservableObject
         };
         CompatibilityMode = settings.CompatibilityMode;
         UpscaleEnabled = settings.UpscaleEnabled;
+        HdrEnabled = settings.HdrEnabled;
         InterpolationLevel = settings.InterpolationLevel;
+        ShowHiddenFolders = settings.ShowHiddenFolders;
 
         _playback.Pipeline.DecodeMode = ToHwDecMode(DecodeModeIndex);
         _playback.Pipeline.UpscaleEnabled = UpscaleEnabled;
+        _playback.Pipeline.HdrEnabled = HdrEnabled;
         _playback.Pipeline.Interpolation = (InterpolationLevel)InterpolationLevel;
     }
+
+    private bool _loadingFolders;
 
     public async Task LoadAsync()
     {
         var folders = await _library.GetAllFoldersAsync();
-        _dispatcher.TryEnqueue(() =>
+        var hidden = await _library.GetHiddenFoldersAsync();
+        void Apply()
         {
+            _loadingFolders = true;
             Folders.Clear();
             foreach (var f in folders)
             {
-                Folders.Add(new LibraryFolderViewModel
+                var vm = new LibraryFolderViewModel
                 {
                     Id = f.Id,
                     Path = f.Path,
+                    LibraryName = f.Library?.Name ?? string.Empty,
                     Recursive = f.Recursive,
                     IsActive = f.IsActive
-                });
+                };
+                vm.PropertyChanged += OnFolderPropertyChanged;
+                Folders.Add(vm);
             }
-        });
+            HiddenFolders.Clear();
+            foreach (var h in hidden)
+                HiddenFolders.Add(new HiddenFolderViewModel { LibraryId = h.LibraryId, Path = h.Path });
+            _loadingFolders = false;
+        }
+        if (_dispatcher.HasThreadAccess) Apply();
+        else _dispatcher.TryEnqueue(Apply);
+    }
+
+    private void OnFolderPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_loadingFolders || sender is not LibraryFolderViewModel folder) return;
+        if (e.PropertyName == nameof(LibraryFolderViewModel.Recursive))
+            _ = SetFolderRecursiveAsync(folder, folder.Recursive);
+        else if (e.PropertyName == nameof(LibraryFolderViewModel.IsActive))
+            _ = SetFolderActiveAsync(folder, folder.IsActive);
     }
 
     public void RequestAddFolder() => AddFolderRequested?.Invoke();
 
     public async Task AddFolderAsync(string path, bool recursive = true)
     {
-        await _library.AddFolderAsync(MainWindow.Instance?.CurrentLibraryId ?? 0, path, recursive);
+        var libraryId = MainWindow.Instance?.CurrentLibraryId ?? 0;
+        if (libraryId == 0)
+        {
+            var libraries = await _library.GetLibrariesAsync();
+            libraryId = libraries.FirstOrDefault()?.Id ?? 0;
+        }
+        if (libraryId == 0) return;
+        await _library.AddFolderAsync(libraryId, path, recursive);
         await LoadAsync();
     }
 
@@ -132,14 +181,23 @@ public partial class SettingsViewModel : ObservableObject
         };
         settings.CompatibilityMode = CompatibilityMode;
         settings.UpscaleEnabled = UpscaleEnabled;
+        settings.HdrEnabled = HdrEnabled;
         settings.InterpolationLevel = InterpolationLevel;
+        settings.ShowHiddenFolders = ShowHiddenFolders;
         _settingsStore.Save(settings);
 
         _playback.Pipeline.DecodeMode = ToHwDecMode(DecodeModeIndex);
         _playback.Pipeline.UpscaleEnabled = UpscaleEnabled;
+        _playback.Pipeline.HdrEnabled = HdrEnabled;
         _playback.Pipeline.ApplyUpscale();
         _playback.Pipeline.Interpolation = (InterpolationLevel)InterpolationLevel;
         _playback.Pipeline.ApplyInterpolation();
+    }
+
+    public async Task UnhideFolderAsync(HiddenFolderViewModel folder)
+    {
+        await _library.UnhideFolderAsync(folder.LibraryId, folder.Path);
+        await LoadAsync();
     }
 
     private static HwDecMode ToHwDecMode(int index) => index switch

@@ -1,6 +1,8 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
+using QQPlayer.App.Services;
 using QQPlayer.Core.Services;
 using QQPlayer.Playback;
 
@@ -10,7 +12,11 @@ namespace QQPlayer.App.ViewModels;
 public partial class PlayerViewModel : ObservableObject
 {
     private readonly PlaybackManager _manager;
+    private readonly MediaLibraryService _library;
     private readonly DispatcherQueue _dispatcher;
+    private readonly SettingsStore _settingsStore;
+    private CancellationTokenSource? _volCts;
+    private DateTime _lastPositionUpdate;
 
     [ObservableProperty]
     private string? currentTitle;
@@ -40,6 +46,9 @@ public partial class PlayerViewModel : ObservableObject
     private bool isUpscaleEnabled;
 
     [ObservableProperty]
+    private bool isHdrEnabled;
+
+    [ObservableProperty]
     private int interpolationLevel;
 
     [ObservableProperty]
@@ -51,28 +60,43 @@ public partial class PlayerViewModel : ObservableObject
     [ObservableProperty]
     private bool hasMedia;
 
+    [ObservableProperty]
+    private bool canPlayPrevious;
+
+    [ObservableProperty]
+    private bool canPlayNext;
+
     /// <summary>True while the user drags the seek slider (suppresses position feedback).</summary>
     public bool IsScrubbing { get; set; }
 
     /// <summary>Raised when the user asks for fullscreen toggle.</summary>
     public event Action? FullscreenRequested;
+    public event Action? TracksChanged;
+    public event Action<QQPlayer.Data.Entities.MediaFile, double>? PlayMediaRequested;
 
-    public bool InterpolationEngineAvailable => true; // mpv built-in interpolation is always available
+    public bool HasNvidiaGpu { get; }
+    public bool InterpolationEngineAvailable => true;
     public string InterpolationEngineName => "mpv 运动插帧";
 
-    private DateTime _lastPositionUpdate;
-    private readonly SettingsStore _settingsStore;
+    public ObservableCollection<MediaTrack> AudioTracks { get; } = new();
+    public ObservableCollection<MediaTrack> SubtitleTracks { get; } = new();
 
-    public PlayerViewModel(PlaybackManager manager, DispatcherQueue dispatcher, SettingsStore settingsStore)
+    public PlayerViewModel(PlaybackManager manager, MediaLibraryService library, DispatcherQueue dispatcher, SettingsStore settingsStore)
     {
         _manager = manager;
+        _library = library;
         _dispatcher = dispatcher;
         _settingsStore = settingsStore;
+        HasNvidiaGpu = GpuInfo.HasNvidiaGpu();
         Volume = settingsStore.Load().Volume;
 
-        // Sync UI with the real pipeline state (settings page may have already
-        // enabled upscale/interpolation before the player page is created).
+        if (!HasNvidiaGpu)
+        {
+            manager.Pipeline.UpscaleEnabled = false;
+            manager.Pipeline.HdrEnabled = false;
+        }
         IsUpscaleEnabled = manager.Pipeline.UpscaleEnabled;
+        IsHdrEnabled = manager.Pipeline.HdrEnabled;
         InterpolationLevel = (int)manager.Pipeline.Interpolation;
         DecodeModeIndex = manager.Pipeline.DecodeMode switch
         {
@@ -85,7 +109,6 @@ public partial class PlayerViewModel : ObservableObject
         _manager.PositionChanged += p => _dispatcher.TryEnqueue(() =>
         {
             if (IsScrubbing) return;
-            // Throttle to ~5 Hz so the seek slider + time text don't flood the UI thread.
             var now = DateTime.UtcNow;
             if ((now - _lastPositionUpdate).TotalMilliseconds < 200) return;
             _lastPositionUpdate = now;
@@ -93,23 +116,35 @@ public partial class PlayerViewModel : ObservableObject
         });
         _manager.DurationChanged += d => _dispatcher.TryEnqueue(() => Duration = d);
         _manager.PauseChanged += paused => _dispatcher.TryEnqueue(() => IsPlaying = !paused);
-        _manager.MediaLoaded += (media, _) => _dispatcher.TryEnqueue(() =>
+        _manager.MediaLoaded += (media, start) =>
         {
-            CurrentTitle = media.FileName;
-            HasMedia = true;
-            IsPlaying = true;
+            _dispatcher.TryEnqueue(() =>
+            {
+                CurrentTitle = media.FileName;
+                HasMedia = true;
+                IsPlaying = true;
+            });
+            _ = RefreshAdjacentAsync(media.Id);
+        };
+        _manager.PlaybackEnded += (_, reason) => _dispatcher.TryEnqueue(() =>
+        {
+            IsPlaying = false;
+            if (reason == PlaybackEndedReason.Stopped)
+            {
+                HasMedia = false;
+                CurrentTitle = null;
+                CanPlayPrevious = false;
+                CanPlayNext = false;
+            }
         });
-        _manager.PlaybackEnded += (_, _) => _dispatcher.TryEnqueue(() => IsPlaying = false);
         _manager.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => IsPlaying = false);
+        _manager.FileReady += () => _dispatcher.TryEnqueue(RefreshTracks);
     }
-
-    // ---------- Commands ----------
 
     [RelayCommand]
     private void PlayPause()
     {
         if (!HasMedia) return;
-        // At the end with keep-open: replay from the start.
         if (!IsPlaying && Duration > 0 && Position >= Duration - 1)
         {
             _manager.Seek(0);
@@ -127,12 +162,53 @@ public partial class PlayerViewModel : ObservableObject
         _manager.Seek(seconds);
     }
 
+    [RelayCommand]
+    private async Task PlayPreviousAsync()
+    {
+        if (_manager.CurrentMedia is not { Id: > 0 } media) return;
+        var prev = await _library.GetAdjacentAsync(media.Id, -1);
+        if (prev is null) return;
+        var resume = await _manager.GetResumePointAsync(prev);
+        PlayMediaRequested?.Invoke(prev, resume ?? 0);
+    }
+
+    [RelayCommand]
+    private async Task PlayNextAsync()
+    {
+        if (_manager.CurrentMedia is not { Id: > 0 } media) return;
+        var next = await _library.GetAdjacentAsync(media.Id, 1);
+        if (next is null) return;
+        var resume = await _manager.GetResumePointAsync(next);
+        PlayMediaRequested?.Invoke(next, resume ?? 0);
+    }
+
+    [RelayCommand]
+    private void SelectAudio(int id) => _manager.Player.SetAudioTrack(id);
+
+    [RelayCommand]
+    private void SelectSubtitle(int id) => _manager.Player.SetSubtitleTrack(id <= 0 ? null : id);
+
     partial void OnVolumeChanged(double value)
     {
         _manager.SetVolume(value);
-        var settings = _settingsStore.Load();
-        settings.Volume = value;
-        _settingsStore.Save(settings);
+        _volCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _volCts = cts;
+        _ = PersistVolumeAsync(value, cts.Token);
+    }
+
+    private async Task PersistVolumeAsync(double value, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(300, ct);
+            var settings = _settingsStore.Load();
+            settings.Volume = value;
+            _settingsStore.Save(settings);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     partial void OnIsMutedChanged(bool value) => _manager.SetMute(value);
@@ -141,14 +217,33 @@ public partial class PlayerViewModel : ObservableObject
 
     partial void OnIsUpscaleEnabledChanged(bool value)
     {
+        if (!HasNvidiaGpu && value)
+        {
+            IsUpscaleEnabled = false;
+            return;
+        }
         _manager.Pipeline.UpscaleEnabled = value;
         _manager.Pipeline.ApplyUpscale();
+        PersistPipeline();
+    }
+
+    partial void OnIsHdrEnabledChanged(bool value)
+    {
+        if (!HasNvidiaGpu && value)
+        {
+            IsHdrEnabled = false;
+            return;
+        }
+        _manager.Pipeline.HdrEnabled = value;
+        _manager.Pipeline.ApplyHdr();
+        PersistPipeline();
     }
 
     partial void OnInterpolationLevelChanged(int value)
     {
         _manager.Pipeline.Interpolation = (InterpolationLevel)value;
         _manager.Pipeline.ApplyInterpolation();
+        PersistPipeline();
     }
 
     partial void OnDecodeModeIndexChanged(int value)
@@ -160,6 +255,24 @@ public partial class PlayerViewModel : ObservableObject
             2 => HwDecMode.D3d11Va,
             _ => HwDecMode.Software
         };
+        PersistPipeline();
+    }
+
+    private void PersistPipeline()
+    {
+        var settings = _settingsStore.Load();
+        settings.DecodeMode = DecodeModeIndex switch
+        {
+            0 => "auto",
+            1 => "nvdec",
+            2 => "d3d11va",
+            _ => "software"
+        };
+        settings.CompatibilityMode = DecodeModeIndex == 3;
+        settings.UpscaleEnabled = IsUpscaleEnabled;
+        settings.HdrEnabled = IsHdrEnabled;
+        settings.InterpolationLevel = InterpolationLevel;
+        _settingsStore.Save(settings);
     }
 
     [RelayCommand]
@@ -173,4 +286,33 @@ public partial class PlayerViewModel : ObservableObject
 
     [RelayCommand]
     private void VolumeDown() => Volume = Math.Max(0, Volume - 10);
+
+    private void RefreshTracks()
+    {
+        AudioTracks.Clear();
+        SubtitleTracks.Clear();
+        foreach (var track in _manager.Player.GetTracks())
+        {
+            if (track.Type == "audio") AudioTracks.Add(track);
+            else if (track.Type == "sub") SubtitleTracks.Add(track);
+        }
+        TracksChanged?.Invoke();
+    }
+
+    private async Task RefreshAdjacentAsync(int mediaId)
+    {
+        if (mediaId == 0)
+        {
+            CanPlayPrevious = false;
+            CanPlayNext = false;
+            return;
+        }
+        var prev = await _library.GetAdjacentAsync(mediaId, -1);
+        var next = await _library.GetAdjacentAsync(mediaId, 1);
+        _dispatcher.TryEnqueue(() =>
+        {
+            CanPlayPrevious = prev is not null;
+            CanPlayNext = next is not null;
+        });
+    }
 }

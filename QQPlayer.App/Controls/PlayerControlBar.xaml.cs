@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using QQPlayer.App.ViewModels;
+using QQPlayer.Playback;
 
 namespace QQPlayer.App.Controls;
 
@@ -12,43 +13,31 @@ public sealed partial class PlayerControlBar : UserControl
     public PlayerControlBar()
     {
         InitializeComponent();
-        // DataContextChanged fires whenever Bar.DataContext is set (after the page's
-        // OnLoaded), unlike Loaded which fires before the parent page assigns it.
         DataContextChanged += (_, _) => OnDataContextChanged();
     }
 
-    /// <summary>Raised when the back-to-library button is pressed.</summary>
     public event Action? BackRequested;
-
-    /// <summary>Raised when the enhance flyout opens/closes (video window must hide under it).</summary>
-    public event Action? EnhancePanelOpened;
-    public event Action? EnhancePanelClosed;
 
     private void OnBackClick(object sender, RoutedEventArgs e) => BackRequested?.Invoke();
 
-    private void OnEnhanceFlyoutOpening(object sender, object e) => EnhancePanelOpened?.Invoke();
-
-    private void OnEnhanceFlyoutClosed(object sender, object e) => EnhancePanelClosed?.Invoke();
     private void OnDataContextChanged()
     {
         if (DataContext is not PlayerViewModel vm) return;
         if (ReferenceEquals(_vm, vm)) return;
-        if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
+        if (_vm is not null)
+        {
+            _vm.PropertyChanged -= OnVmPropertyChanged;
+            _vm.TracksChanged -= RebuildTrackMenus;
+        }
         _vm = vm;
         _vm.PropertyChanged += OnVmPropertyChanged;
+        _vm.TracksChanged += RebuildTrackMenus;
 
-        InterpCombo.IsEnabled = _vm.InterpolationEngineAvailable;
-        InterpHint.Text = _vm.InterpolationEngineAvailable
-            ? $"{_vm.InterpolationEngineName} 已就绪"
-            : $"{_vm.InterpolationEngineName} 未安装 (预留接口)";
-        InterpCombo.SelectedIndex = _vm.InterpolationLevel;
-        DecodeCombo.SelectedIndex = _vm.DecodeModeIndex;
-        UpscaleSwitch.IsOn = _vm.IsUpscaleEnabled;
         SyncPlayPauseIcon();
         SyncTimeTexts();
+        SyncAdjacent();
+        RebuildTrackMenus();
 
-        // The Slider handles pointer events internally and can mark them handled, so
-        // register with handledEventsToo=true to reliably detect drag start/end.
         SeekSlider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerPressed), true);
         SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerReleased), true);
         SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerCaptureLost), true);
@@ -68,6 +57,10 @@ public sealed partial class PlayerControlBar : UserControl
             case nameof(PlayerViewModel.IsMuted):
                 MuteIcon.Glyph = _vm.IsMuted ? "\uE74F" : "\uE767";
                 break;
+            case nameof(PlayerViewModel.CanPlayPrevious):
+            case nameof(PlayerViewModel.CanPlayNext):
+                SyncAdjacent();
+                break;
         }
     }
 
@@ -81,6 +74,42 @@ public sealed partial class PlayerControlBar : UserControl
         TimeText.Text = $"{FormatTime(_vm.Position)} / {FormatTime(_vm.Duration)}";
     }
 
+    private void SyncAdjacent()
+    {
+        PrevButton.IsEnabled = _vm.CanPlayPrevious;
+        NextButton.IsEnabled = _vm.CanPlayNext;
+    }
+
+    private void RebuildTrackMenus()
+    {
+        if (_vm is null) return;
+        AudioFlyout.Items.Clear();
+        if (_vm.AudioTracks.Count == 0)
+        {
+            AudioFlyout.Items.Add(new MenuFlyoutItem { Text = "无音轨", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var track in _vm.AudioTracks)
+            {
+                var item = new MenuFlyoutItem { Text = track.Label, Tag = track.Id };
+                item.Click += OnAudioClick;
+                AudioFlyout.Items.Add(item);
+            }
+        }
+
+        SubFlyout.Items.Clear();
+        var off = new MenuFlyoutItem { Text = "关闭字幕", Tag = 0 };
+        off.Click += OnSubClick;
+        SubFlyout.Items.Add(off);
+        foreach (var track in _vm.SubtitleTracks)
+        {
+            var item = new MenuFlyoutItem { Text = track.Label, Tag = track.Id };
+            item.Click += OnSubClick;
+            SubFlyout.Items.Add(item);
+        }
+    }
+
     private static string FormatTime(double seconds)
     {
         var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
@@ -89,11 +118,11 @@ public sealed partial class PlayerControlBar : UserControl
             : $"{t.Minutes}:{t.Seconds:00}";
     }
 
-    // ---------- Transport ----------
-
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => _vm.PlayPauseCommand.Execute(null);
 
-    private void OnSkipBackClick(object sender, RoutedEventArgs e) => _vm.SkipCommand.Execute(-10.0);
+    private void OnPrevClick(object sender, RoutedEventArgs e) => _vm.PlayPreviousCommand.Execute(null);
+
+    private void OnNextClick(object sender, RoutedEventArgs e) => _vm.PlayNextCommand.Execute(null);
 
     private void OnSkipForwardClick(object sender, RoutedEventArgs e) => _vm.SkipCommand.Execute(10.0);
 
@@ -121,41 +150,30 @@ public sealed partial class PlayerControlBar : UserControl
 
     private void OnSeekValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        // Display-only: never seek on programmatic value changes.
-        if (!_scrubbing) TimeText.Text = $"{FormatTime(e.NewValue)} / {FormatTime(_vm.Duration)}";
+        if (!_scrubbing && _vm is not null) TimeText.Text = $"{FormatTime(e.NewValue)} / {FormatTime(_vm.Duration)}";
     }
-
-    // ---------- Volume ----------
 
     private void OnMuteClick(object sender, RoutedEventArgs e) => _vm.IsMuted = !_vm.IsMuted;
 
-    // ---------- Enhance ----------
-
-    private void OnInterpSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnAudioClick(object sender, RoutedEventArgs e)
     {
-        if (InterpCombo.SelectedItem is ComboBoxItem { Tag: string tag } && _vm is not null)
-        {
-            _vm.InterpolationLevel = int.Parse(tag);
-        }
+        if (sender is MenuFlyoutItem { Tag: int id })
+            _vm.SelectAudioCommand.Execute(id);
     }
 
-    private void OnDecodeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnSubClick(object sender, RoutedEventArgs e)
     {
-        if (DecodeCombo.SelectedItem is ComboBoxItem { Tag: string tag } && _vm is not null)
-        {
-            _vm.DecodeModeIndex = int.Parse(tag);
-        }
+        if (sender is MenuFlyoutItem { Tag: int id })
+            _vm.SelectSubtitleCommand.Execute(id);
     }
 
-    // ---------- Display ----------
+    private void OnEnhanceClick(object sender, RoutedEventArgs e) => _vm.ToggleEnhancePanelCommand.Execute(null);
 
     private void OnFullscreenClick(object sender, RoutedEventArgs e) => _vm.ToggleFullscreenCommand.Execute(null);
 
     private void OnSpeedClick(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string tag })
-        {
             _vm.Speed = double.Parse(tag, System.Globalization.CultureInfo.InvariantCulture);
-        }
     }
 }

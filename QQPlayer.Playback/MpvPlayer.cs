@@ -31,6 +31,7 @@ public sealed class MpvPlayer : IDisposable
     public event Action? VideoReconfig;
     public event Action<PlaybackEndedReason>? PlaybackEnded;
     public event Action<string>? LoadFailed;
+    public event Action? FileReady;
 
     public MpvPlayer(MpvInstance mpv, ILogger? logger = null)
     {
@@ -49,6 +50,8 @@ public sealed class MpvPlayer : IDisposable
         _mpv.SetOption("osd-level", "0");
         _mpv.SetOption("input-default-bindings", "no");
         _mpv.SetOption("input-vo-keyboard", "no");
+        // The embedding HWND owns the cursor; otherwise vo/gpu-next leaves IDC_APPSTARTING.
+        _mpv.SetOption("cursor-autohide", "no");
         _mpv.SetOption("keep-open", "yes");
         _mpv.SetOption("save-position-on-quit", "no");
         _mpv.SetOption("terminal", "no");
@@ -93,6 +96,7 @@ public sealed class MpvPlayer : IDisposable
             _mpv.Command("seek", s.ToString(System.Globalization.CultureInfo.InvariantCulture), "absolute");
         }
         SetState(PlaybackState.Playing);
+        FileReady?.Invoke();
     }
 
     private void HandleEndFile(int reason, int error)
@@ -209,21 +213,79 @@ public sealed class MpvPlayer : IDisposable
             _mpv.SetPropertyString("tscale", tscale);
             _mpv.SetPropertyString("video-sync", "display-resample");
         }
-    }
-    /// Adds/removes the d3d11vpp filter. RTX VSR only engages when the D3D11 video
-    /// processor actually upscales, so the filter is added with scale=2 and NVIDIA's
-    /// scaling mode; a bare "d3d11vpp" does no scaling and never triggers VSR.
-    /// </summary>
-    public void SetUpscale(bool enabled)
-    {
-        var vf = _mpv.GetPropertyString("vf") ?? string.Empty;
-        var has = vf.Contains("d3d11vpp", StringComparison.OrdinalIgnoreCase);
-        if (enabled && !has) _mpv.TryCommand("vf", "add", "d3d11vpp=scale=2:scaling-mode=nvidia");
-        else if (!enabled && has) _mpv.TryCommand("vf", "remove", "d3d11vpp");
+        else
+        {
+            _mpv.SetPropertyString("video-sync", "audio");
+        }
     }
 
-    /// <summary>frame interpolation: when enabled, disables mpv's own interpolation (design constraint).</summary>
-    public void SetInterpolation(bool enabled) => _mpv.SetPropertyFlag("interpolation", !enabled);
+    public IReadOnlyList<MediaTrack> GetTracks()
+    {
+        var count = _mpv.GetPropertyInt64("track-list/count") ?? 0;
+        var list = new List<MediaTrack>((int)count);
+        for (var i = 0; i < count; i++)
+        {
+            var type = _mpv.GetPropertyString($"track-list/{i}/type") ?? string.Empty;
+            var id = (int)(_mpv.GetPropertyInt64($"track-list/{i}/id") ?? 0);
+            var lang = _mpv.GetPropertyString($"track-list/{i}/lang");
+            var title = _mpv.GetPropertyString($"track-list/{i}/title");
+            var selected = _mpv.GetPropertyFlag($"track-list/{i}/selected") ?? false;
+            list.Add(new MediaTrack(id, type, lang, title, selected));
+        }
+        return list;
+    }
+
+    public void SetAudioTrack(int id) => _mpv.SetPropertyString("aid", id.ToString());
+
+    public void SetSubtitleTrack(int? id)
+    {
+        if (id is null or <= 0) _mpv.SetPropertyString("sid", "no");
+        else _mpv.SetPropertyString("sid", id.Value.ToString());
+    }
+    /// <summary>
+    /// RTX Video path via d3d11vpp. VSR only engages when the processor actually
+    /// upscales (scale=2). RTX HDR needs the same VP plus a 10-bit / PQ output hint
+    /// so the NVIDIA driver can inject HDR (requires RTX Video HDR in the NVIDIA App).
+    /// </summary>
+    public void SetVideoEnhancements(bool upscale, bool hdr)
+    {
+        var vf = _mpv.GetPropertyString("vf") ?? string.Empty;
+        if (vf.Contains("d3d11vpp", StringComparison.OrdinalIgnoreCase))
+            _mpv.TryCommand("vf", "remove", "d3d11vpp");
+
+        if (upscale || hdr)
+        {
+            var scale = upscale ? "2" : "1";
+            var fmt = hdr ? ":format=rgba16f" : string.Empty;
+            _mpv.TryCommand("vf", "add", $"d3d11vpp=scale={scale}:scaling-mode=nvidia{fmt}");
+        }
+
+        TrySetFlag("target-colorspace-hint", hdr);
+        if (hdr)
+        {
+            TrySetString("d3d11-output-format", "rgb10_a2");
+            TrySetString("target-prim", "bt.2020");
+            TrySetString("target-trc", "pq");
+        }
+        else
+        {
+            TrySetString("d3d11-output-format", "auto");
+            TrySetString("target-prim", "auto");
+            TrySetString("target-trc", "auto");
+        }
+    }
+
+    public void SetUpscale(bool enabled) => SetVideoEnhancements(enabled, hdr: false);
+
+    private void TrySetFlag(string name, bool value)
+    {
+        try { _mpv.SetPropertyFlag(name, value); } catch { }
+    }
+
+    private void TrySetString(string name, string value)
+    {
+        try { _mpv.SetPropertyString(name, value); } catch { }
+    }
 
     /// <summary>Screenshot into an image file (used by the app's capture shortcut).</summary>
     public void Screenshot(string filePath) => _mpv.Command("screenshot-to-file", filePath);
@@ -252,4 +314,19 @@ public enum HwDecMode
     Nvdec,
     D3d11Va,
     Software
+}
+
+public sealed record MediaTrack(int Id, string Type, string? Lang, string? Title, bool Selected)
+{
+    public string Label
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(Title)) parts.Add(Title);
+            if (!string.IsNullOrWhiteSpace(Lang)) parts.Add(Lang);
+            if (parts.Count == 0) parts.Add($"#{Id}");
+            return string.Join(" · ", parts);
+        }
+    }
 }

@@ -4,7 +4,9 @@ namespace QQPlayer.Data.Entities;
 public class MediaFile
 {
     public int Id { get; set; }
+    public int LibraryId { get; set; }
     public string Path { get; set; } = string.Empty;
+    public string Directory { get; set; } = string.Empty;
     public string FileName { get; set; } = string.Empty;
     public string Ext { get; set; } = string.Empty;
     public long Size { get; set; }

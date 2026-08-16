@@ -29,6 +29,7 @@ public sealed class PlaybackManager : IDisposable
     public event Action<double>? DurationChanged;
     public event Action<bool>? PauseChanged;
     public event Action<string>? ErrorOccurred;
+    public event Action? FileReady;
 
     public PlaybackManager(MpvPlayer player, EnhancementPipeline pipeline,
         PlaybackHistoryService history, ILogger? logger = null)
@@ -43,6 +44,7 @@ public sealed class PlaybackManager : IDisposable
         _player.PauseChanged += p => PauseChanged?.Invoke(p);
         _player.PlaybackEnded += OnPlayerEnded;
         _player.LoadFailed += msg => ErrorOccurred?.Invoke(msg);
+        _player.FileReady += () => FileReady?.Invoke();
     }
 
     /// <summary>Resume point for a file, or null when it should start from the beginning.</summary>
@@ -85,10 +87,12 @@ public sealed class PlaybackManager : IDisposable
         var media = CurrentMedia;
         StopSaveTimer();
         _player.Stop();
-        if (media is not null && pos is { } p && p > 0)
+        CurrentMedia = null;
+        if (media is not null && pos is { } p && p > 0 && media.Id != 0)
         {
             _ = _history.SaveProgressAsync(media.Id, p, dur ?? 0);
         }
+        if (media is not null) PlaybackEnded?.Invoke(media, PlaybackEndedReason.Stopped);
     }
 
     public void Seek(double seconds) => _player.Seek(seconds);
@@ -119,7 +123,7 @@ public sealed class PlaybackManager : IDisposable
 
     private async Task PersistProgressAsync(CancellationToken ct = default)
     {
-        if (CurrentMedia is not { } media) return;
+        if (CurrentMedia is not { } media || media.Id == 0) return;
         var position = _player.Position;
         var duration = _player.Duration;
         if (position is not { } pos || pos < 0) return;
@@ -164,7 +168,28 @@ public sealed class PlaybackManager : IDisposable
     public void Dispose()
     {
         StopSaveTimer();
-        _ = FlushProgressAsync();
-        _player.Dispose();
+        var media = CurrentMedia;
+        double pos = 0;
+        double dur = 0;
+        try
+        {
+            pos = _player.Position ?? 0;
+            dur = _player.Duration ?? 0;
+        }
+        catch
+        {
+        }
+        CurrentMedia = null;
+        try { _player.Dispose(); } catch { }
+        if (media is { Id: > 0 } && pos > 0)
+        {
+            try
+            {
+                _history.SaveProgressAsync(media.Id, pos, dur).ConfigureAwait(false).GetAwaiter().GetResult();
+            }
+            catch
+            {
+            }
+        }
     }
 }
