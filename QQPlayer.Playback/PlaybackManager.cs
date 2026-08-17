@@ -12,12 +12,15 @@ public sealed class PlaybackManager : IDisposable
 {
     private readonly MpvPlayer _player;
     private readonly EnhancementPipeline _pipeline;
-    private readonly PlaybackHistoryService _history;
+    private readonly IPlaybackProgressStore _localHistory;
     private readonly ILogger? _logger;
     private System.Threading.Timer? _saveTimer;
     private readonly object _gate = new();
+    private IPlaybackProgressStore? _activeStore;
+    private string? _activeKey;
 
     public MediaFile? CurrentMedia { get; private set; }
+    public string? CurrentProgressKey => _activeKey;
     public MpvPlayer Player => _player;
     public EnhancementPipeline Pipeline => _pipeline;
 
@@ -32,11 +35,11 @@ public sealed class PlaybackManager : IDisposable
     public event Action? FileReady;
 
     public PlaybackManager(MpvPlayer player, EnhancementPipeline pipeline,
-        PlaybackHistoryService history, ILogger? logger = null)
+        IPlaybackProgressStore history, ILogger? logger = null)
     {
         _player = player;
         _pipeline = pipeline;
-        _history = history;
+        _localHistory = history;
         _logger = logger;
 
         _player.PositionChanged += p => PositionChanged?.Invoke(p);
@@ -49,20 +52,36 @@ public sealed class PlaybackManager : IDisposable
 
     /// <summary>Resume point for a file, or null when it should start from the beginning.</summary>
     public Task<double?> GetResumePointAsync(MediaFile media, CancellationToken ct = default) =>
-        _history.GetResumePointAsync(media.Id, ct);
+        media.Id > 0 ? _localHistory.GetResumePointAsync(media.Id.ToString(), ct) : Task.FromResult<double?>(null);
+
+    public Task<double?> GetResumePointAsync(IPlaybackProgressStore store, string key, CancellationToken ct = default) =>
+        store.GetResumePointAsync(key, ct);
 
     /// <summary>
     /// Starts playback from <paramref name="startPosition"/> seconds (0 = beginning).
     /// The UI queries <see cref="GetResumePointAsync"/> first and asks the user whether
     /// to continue; the decision lands here as the start position.
     /// </summary>
-    public async Task StartPlaybackAsync(MediaFile media, double startPosition = 0,
-        CancellationToken ct = default)
+    public Task StartPlaybackAsync(MediaFile media, double startPosition = 0,
+        CancellationToken ct = default) =>
+        StartPlaybackAsync(media, startPosition, store: null, progressKey: null, ct);
+
+    /// <param name="store">Progress sink for this item. Null uses local SQLite when <see cref="MediaFile.Id"/> is set.</param>
+    /// <param name="progressKey">Store key (Jellyfin item id, or local media id).</param>
+    public async Task StartPlaybackAsync(MediaFile media, double startPosition,
+        IPlaybackProgressStore? store, string? progressKey, CancellationToken ct = default)
     {
         await FlushProgressAsync(ct);
 
         CurrentMedia = media;
-        // mpv property reads/commands run on a worker thread so they never block the UI.
+        _activeStore = store ?? (media.Id > 0 ? _localHistory : null);
+        _activeKey = progressKey ?? (media.Id > 0 ? media.Id.ToString() : null);
+        if (_activeStore is not null && _activeKey is not null)
+        {
+            try { await _activeStore.OnPlaybackStartedAsync(_activeKey, startPosition, ct); }
+            catch (Exception ex) { _logger?.LogWarning(ex, "Progress start report failed"); }
+        }
+
         await Task.Run(() =>
         {
             _pipeline.ApplyDecodeMode();
@@ -88,10 +107,10 @@ public sealed class PlaybackManager : IDisposable
         StopSaveTimer();
         _player.Stop();
         CurrentMedia = null;
-        if (media is not null && pos is { } p && p > 0 && media.Id != 0)
-        {
-            _ = _history.SaveProgressAsync(media.Id, p, dur ?? 0);
-        }
+        if (media is not null && pos is { } p && p >= 0)
+            _ = ReportStoppedAsync(p, dur ?? 0, completed: false);
+        _activeStore = null;
+        _activeKey = null;
         if (media is not null) PlaybackEnded?.Invoke(media, PlaybackEndedReason.Stopped);
     }
 
@@ -123,17 +142,31 @@ public sealed class PlaybackManager : IDisposable
 
     private async Task PersistProgressAsync(CancellationToken ct = default)
     {
-        if (CurrentMedia is not { } media || media.Id == 0) return;
+        if (_activeStore is null || string.IsNullOrEmpty(_activeKey)) return;
         var position = _player.Position;
         var duration = _player.Duration;
         if (position is not { } pos || pos < 0) return;
         try
         {
-            await _history.SaveProgressAsync(media.Id, pos, duration ?? 0, ct);
+            var paused = _player.IsPaused ?? false;
+            await _activeStore.SaveProgressAsync(_activeKey, pos, duration ?? 0, paused, ct);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Progress save failed for {File}", media.Path);
+            _logger?.LogWarning(ex, "Progress save failed for {Key}", _activeKey);
+        }
+    }
+
+    private async Task ReportStoppedAsync(double position, double duration, bool completed)
+    {
+        if (_activeStore is null || string.IsNullOrEmpty(_activeKey)) return;
+        try
+        {
+            await _activeStore.OnPlaybackStoppedAsync(_activeKey, position, duration, completed);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Progress stop report failed for {Key}", _activeKey);
         }
     }
 
@@ -143,20 +176,17 @@ public sealed class PlaybackManager : IDisposable
         if (media is null) return;
         try
         {
-            if (reason == PlaybackEndedReason.Completed)
-            {
-                await _history.MarkCompletedAsync(media.Id, _player.Duration ?? 0);
-            }
-            else
-            {
-                await FlushProgressAsync();
-            }
+            var pos = _player.Position ?? 0;
+            var dur = _player.Duration ?? 0;
+            await ReportStoppedAsync(pos, dur, reason == PlaybackEndedReason.Completed);
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "History write on end failed for {File}", media.Path);
         }
         StopSaveTimer();
+        _activeStore = null;
+        _activeKey = null;
         PlaybackEnded?.Invoke(media, reason);
     }
 
@@ -179,17 +209,14 @@ public sealed class PlaybackManager : IDisposable
         catch
         {
         }
-        CurrentMedia = null;
         try { _player.Dispose(); } catch { }
-        if (media is { Id: > 0 } && pos > 0)
+        if (media is not null && pos >= 0)
         {
-            try
-            {
-                _history.SaveProgressAsync(media.Id, pos, dur).ConfigureAwait(false).GetAwaiter().GetResult();
-            }
-            catch
-            {
-            }
+            try { ReportStoppedAsync(pos, dur, completed: false).ConfigureAwait(false).GetAwaiter().GetResult(); }
+            catch { }
         }
+        CurrentMedia = null;
+        _activeStore = null;
+        _activeKey = null;
     }
 }

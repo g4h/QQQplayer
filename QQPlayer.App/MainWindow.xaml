@@ -6,17 +6,34 @@
     xmlns:views="using:QQPlayer.App.Views">
 
     <Grid x:Name="RootGrid" Background="Transparent"
-          AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+          AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Immersive Title Bar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="38" Background="Transparent" Padding="16,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <Image Source="ms-appx:///Assets/app.png" Width="20" Height="20" VerticalAlignment="Center" />
+                <TextBlock Text="QQPlayer" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                <Border Background="#14FFFFFF" CornerRadius="8" Padding="5,1" VerticalAlignment="Center">
+                    <TextBlock Text="PRO" FontSize="9" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" />
+                </Border>
+            </StackPanel>
+        </Grid>
+
         <NavigationView
+            Grid.Row="1"
             x:Name="NavView"
             PaneDisplayMode="Left"
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="False"
-            OpenPaneLength="200"
+            OpenPaneLength="210"
             SelectionChanged="OnSelectionChanged"
             Loaded="OnLoaded">
             <NavigationView.MenuItems>
-                <NavigationViewItem Tag="player" Content="播放" ToolTipService.ToolTip="播放">
+                <NavigationViewItem Tag="player" Content="正在播放" ToolTipService.ToolTip="播放">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE714;" FontFamily="Segoe Fluent Icons" />
                     </NavigationViewItem.Icon>
@@ -35,16 +52,31 @@
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
-            <NavigationView.PaneFooter>
-                <TextBlock
-                    x:Name="VersionLabel"
-                    Text="build"
-                    FontSize="11"
-                    Foreground="#88FFFFFF"
-                    Margin="16,0,0,12" />
-            </NavigationView.PaneFooter>
-
             <Frame x:Name="ContentFrame" />
         </NavigationView>
+
+        <!-- Drag & Drop Visual Overlay -->
+        <Grid
+            x:Name="DropOverlay"
+            Grid.Row="1"
+            Background="#D90D0E12"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <Border
+                BorderBrush="{StaticResource AccentBrush}"
+                BorderThickness="2"
+                CornerRadius="20"
+                Margin="32"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+                    <Border Background="#1A6366F1" Width="80" Height="80" CornerRadius="40" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="36" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="松开鼠标立即播放 🎬" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="支持 4K HDR, HEVC, AV1, MP4, MKV, FLV 等格式硬件加速流畅播放" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

@@ -1,0 +1,126 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
+using QQPlayer.App.ViewModels;
+using WinRT.Interop;
+
+namespace QQPlayer.App.Views;
+
+public sealed partial class PlayerOverlayWindow : Window
+{
+    private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
+    private const int GWLP_HWNDPARENT = -8;
+    private const uint WS_POPUP = 0x80000000;
+    private const uint WS_CLIPSIBLINGS = 0x04000000;
+    private const uint WS_EX_NOACTIVATE = 0x08000000;
+    private const uint WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_HIDEWINDOW = 0x0080;
+    private const int SW_SHOWNOACTIVATE = 4;
+    private const int SW_HIDE = 0;
+
+    private readonly IntPtr _hwnd;
+    private bool _isVisible;
+
+    public event Action? BackRequested;
+    public event Action? UserActivity;
+    public event Action<int>? KeyDown;
+
+    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+
+    public PlayerOverlayWindow()
+    {
+        InitializeComponent();
+        _hwnd = WindowNative.GetWindowHandle(this);
+
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.SetBorderAndTitleBar(false, false);
+            presenter.IsResizable = false;
+            presenter.IsAlwaysOnTop = true;
+        }
+
+        _ = SetWindowLongPtr(_hwnd, GWL_STYLE, (IntPtr)unchecked((int)(WS_POPUP | WS_CLIPSIBLINGS)));
+        _ = SetWindowLongPtr(_hwnd, GWL_EXSTYLE, (IntPtr)unchecked((int)(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)));
+
+        SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 640, 76, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+    }
+
+    private int _lastX = -32000, _lastY = -32000, _lastW = 640, _lastH = 76;
+
+    public void Initialize(PlayerViewModel vm, IntPtr videoHwnd)
+    {
+        OverlayRoot.DataContext = vm;
+        Bar.DataContext = vm;
+        Bar.BackRequested += () => BackRequested?.Invoke();
+    }
+
+    public void PositionOverlay(int screenX, int screenY, int width, int height)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        _lastX = screenX;
+        _lastY = screenY;
+        _lastW = width;
+        _lastH = height;
+        var flags = SWP_NOACTIVATE;
+        if (_isVisible) flags |= SWP_SHOWWINDOW;
+        SetWindowPos(_hwnd, HWND_TOPMOST, screenX, screenY, width, height, flags);
+    }
+
+    public void ShowOverlay()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        _isVisible = true;
+        if (_lastX > -10000 && _lastY > -10000)
+        {
+            SetWindowPos(_hwnd, HWND_TOPMOST, _lastX, _lastY, _lastW, _lastH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        else
+        {
+            ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    public void HideOverlay()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        _isVisible = false;
+        ShowWindow(_hwnd, SW_HIDE);
+        SetWindowPos(_hwnd, IntPtr.Zero, -32000, -32000, 10, 10, SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOZORDER);
+    }
+
+    public bool IsOverlayVisible => _isVisible;
+
+    private void OnRootPointerMoved(object sender, PointerRoutedEventArgs e) => UserActivity?.Invoke();
+
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        KeyDown?.Invoke((int)e.Key);
+        e.Handled = true;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    private static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    private static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    private static IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value) =>
+        IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, index, value) : new IntPtr(SetWindowLong32(hWnd, index, value.ToInt32()));
+}

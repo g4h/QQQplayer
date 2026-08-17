@@ -17,10 +17,14 @@ public sealed class VideoSurfaceHost : IDisposable
     private const int WS_EX_NOACTIVATE = 0x08000000;
     private const int WM_MOUSEMOVE = 0x0200;
     private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
     private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_MOUSEWHEEL = 0x020A;
     private const int WM_SETCURSOR = 0x0020;
     private const int WM_MOUSEACTIVATE = 0x0021;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_SYSKEYDOWN = 0x0104;
     private const int MA_NOACTIVATE = 3;
     private const int HTCLIENT = 1;
     private const uint CS_DBLCLKS = 0x0008;
@@ -42,17 +46,34 @@ public sealed class VideoSurfaceHost : IDisposable
     private bool _visible;
     private int _x, _y, _w, _h;
     private int _lastMouseX = int.MinValue, _lastMouseY = int.MinValue;
+    private int _lastScreenX = int.MinValue, _lastScreenY = int.MinValue;
+    private bool _cursorHidden;
     private static bool _classRegistered;
     private static WndProcDelegate? _classProc;
 
-    public event Action? MouseMove;
+    public event Action<int, int>? MouseMove;
     public event Action? Click;
+    public event Action<int, int>? ClickWithCoords;
     public event Action? DoubleClick;
     public event Action<int>? MouseWheel;
+    public event Action<int>? KeyDown;
 
     public bool IsCreated => _video != IntPtr.Zero;
+    public IntPtr Hwnd => _video;
 
     private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    public void SetCursorVisible(bool visible)
+    {
+        _cursorHidden = !visible;
+        if (_video != IntPtr.Zero)
+        {
+            if (_cursorHidden)
+                SetCursor(IntPtr.Zero);
+            else if (_arrowCursor != IntPtr.Zero)
+                SetCursor(_arrowCursor);
+        }
+    }
 
     public void Create(IntPtr ownerHwnd)
     {
@@ -155,6 +176,11 @@ public sealed class VideoSurfaceHost : IDisposable
         if (msg == WM_MOUSEACTIVATE) return new IntPtr(MA_NOACTIVATE);
         if (msg == WM_SETCURSOR && (unchecked((short)(long)lParam) == HTCLIENT))
         {
+            if (_cursorHidden)
+            {
+                SetCursor(IntPtr.Zero);
+                return new IntPtr(1);
+            }
             if (_arrowCursor != IntPtr.Zero) SetCursor(_arrowCursor);
             return new IntPtr(1);
         }
@@ -163,23 +189,44 @@ public sealed class VideoSurfaceHost : IDisposable
         {
             case WM_MOUSEMOVE:
             {
+                if (GetCursorPos(out var pt))
+                {
+                    if (pt.X == _lastScreenX && pt.Y == _lastScreenY)
+                        break;
+                    _lastScreenX = pt.X;
+                    _lastScreenY = pt.Y;
+                }
                 var mx = unchecked((short)(long)lParam);
                 var my = unchecked((short)((long)lParam >> 16));
-                if (mx == _lastMouseX && my == _lastMouseY) break;
                 _lastMouseX = mx;
                 _lastMouseY = my;
-                MouseMove?.Invoke();
+                MouseMove?.Invoke(mx, my);
                 break;
             }
+            case WM_NCHITTEST:
+                return (IntPtr)HTCLIENT;
+            case WM_NCLBUTTONDOWN:
             case WM_LBUTTONDOWN:
+            {
+                var mx = unchecked((short)(long)lParam);
+                var my = unchecked((short)((long)lParam >> 16));
+                ClickWithCoords?.Invoke(mx, my);
                 Click?.Invoke();
                 break;
+            }
             case WM_LBUTTONDBLCLK:
                 DoubleClick?.Invoke();
                 break;
             case WM_MOUSEWHEEL:
                 MouseWheel?.Invoke(unchecked((short)((long)wParam >> 16)));
                 break;
+            case WM_KEYDOWN:
+            case WM_SYSKEYDOWN:
+            {
+                var vk = (int)(long)wParam;
+                KeyDown?.Invoke(vk);
+                break;
+            }
         }
         return CallWindowProc(_baseProc, hWnd, msg, wParam, lParam);
     }
@@ -192,6 +239,9 @@ public sealed class VideoSurfaceHost : IDisposable
 
     [DllImport("user32.dll", EntryPoint = "ClientToScreen")]
     private static extern bool ClientToScreenNative(IntPtr hWnd, ref POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
     public void Dispose()
     {
         if (_video != IntPtr.Zero && _baseProc != IntPtr.Zero)

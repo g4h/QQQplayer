@@ -9,6 +9,7 @@ public sealed partial class PlayerControlBar : UserControl
 {
     private PlayerViewModel _vm = null!;
     private bool _scrubbing;
+    private bool _enhancingSyncing;
 
     public PlayerControlBar()
     {
@@ -23,24 +24,28 @@ public sealed partial class PlayerControlBar : UserControl
     private void OnDataContextChanged()
     {
         if (DataContext is not PlayerViewModel vm) return;
-        if (ReferenceEquals(_vm, vm)) return;
-        if (_vm is not null)
+        if (!ReferenceEquals(_vm, vm))
         {
-            _vm.PropertyChanged -= OnVmPropertyChanged;
-            _vm.TracksChanged -= RebuildTrackMenus;
+            if (_vm is not null)
+            {
+                _vm.PropertyChanged -= OnVmPropertyChanged;
+                _vm.TracksChanged -= RebuildTrackMenus;
+            }
+            _vm = vm;
+            _vm.PropertyChanged += OnVmPropertyChanged;
+            _vm.TracksChanged += RebuildTrackMenus;
+
+            SeekSlider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerPressed), true);
+            SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerReleased), true);
+            SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerCaptureLost), true);
         }
-        _vm = vm;
-        _vm.PropertyChanged += OnVmPropertyChanged;
-        _vm.TracksChanged += RebuildTrackMenus;
 
         SyncPlayPauseIcon();
         SyncTimeTexts();
         SyncAdjacent();
+        SyncEnhanceControls();
+        SyncSkipTooltips();
         RebuildTrackMenus();
-
-        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerPressed), true);
-        SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerReleased), true);
-        SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerCaptureLost), true);
     }
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -61,7 +66,24 @@ public sealed partial class PlayerControlBar : UserControl
             case nameof(PlayerViewModel.CanPlayNext):
                 SyncAdjacent();
                 break;
+            case nameof(PlayerViewModel.IsUpscaleEnabled):
+            case nameof(PlayerViewModel.IsHdrEnabled):
+            case nameof(PlayerViewModel.InterpolationLevel):
+            case nameof(PlayerViewModel.DecodeModeIndex):
+                SyncEnhanceControls();
+                break;
+            case nameof(PlayerViewModel.SkipBackwardSeconds):
+            case nameof(PlayerViewModel.SkipForwardSeconds):
+                SyncSkipTooltips();
+                break;
         }
+    }
+
+    private void SyncSkipTooltips()
+    {
+        if (_vm is null) return;
+        ToolTipService.SetToolTip(SkipBackwardButton, $"快退 {_vm.SkipBackwardSeconds} 秒 (←)");
+        ToolTipService.SetToolTip(SkipForwardButton, $"快进 {_vm.SkipForwardSeconds} 秒 (→)");
     }
 
     private void SyncPlayPauseIcon()
@@ -80,13 +102,26 @@ public sealed partial class PlayerControlBar : UserControl
         NextButton.IsEnabled = _vm.CanPlayNext;
     }
 
+    public void SyncEnhanceControls()
+    {
+        if (_vm is null) return;
+        _enhancingSyncing = true;
+        FlyoutUpscaleSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+        FlyoutHdrSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+        FlyoutUpscaleSwitch.IsOn = _vm.IsUpscaleEnabled;
+        FlyoutHdrSwitch.IsOn = _vm.IsHdrEnabled;
+        FlyoutInterpCombo.SelectedIndex = Math.Clamp(_vm.InterpolationLevel, 0, 2);
+        FlyoutDecodeCombo.SelectedIndex = Math.Clamp(_vm.DecodeModeIndex, 0, 3);
+        _enhancingSyncing = false;
+    }
+
     private void RebuildTrackMenus()
     {
         if (_vm is null) return;
         AudioFlyout.Items.Clear();
         if (_vm.AudioTracks.Count == 0)
         {
-            AudioFlyout.Items.Add(new MenuFlyoutItem { Text = "无音轨", IsEnabled = false });
+            AudioFlyout.Items.Add(new MenuFlyoutItem { Text = "无可用音轨", IsEnabled = false });
         }
         else
         {
@@ -124,7 +159,9 @@ public sealed partial class PlayerControlBar : UserControl
 
     private void OnNextClick(object sender, RoutedEventArgs e) => _vm.PlayNextCommand.Execute(null);
 
-    private void OnSkipForwardClick(object sender, RoutedEventArgs e) => _vm.SkipCommand.Execute(10.0);
+    private void OnSkipBackwardClick(object sender, RoutedEventArgs e) => _vm.SkipCommand.Execute(-(double)_vm.SkipBackwardSeconds);
+
+    private void OnSkipForwardClick(object sender, RoutedEventArgs e) => _vm.SkipCommand.Execute((double)_vm.SkipForwardSeconds);
 
     private void OnSeekPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
@@ -167,8 +204,6 @@ public sealed partial class PlayerControlBar : UserControl
             _vm.SelectSubtitleCommand.Execute(id);
     }
 
-    private void OnEnhanceClick(object sender, RoutedEventArgs e) => _vm.ToggleEnhancePanelCommand.Execute(null);
-
     private void OnFullscreenClick(object sender, RoutedEventArgs e) => _vm.ToggleFullscreenCommand.Execute(null);
 
     private void OnSpeedClick(object sender, RoutedEventArgs e)
@@ -176,4 +211,29 @@ public sealed partial class PlayerControlBar : UserControl
         if (sender is MenuFlyoutItem { Tag: string tag })
             _vm.Speed = double.Parse(tag, System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    private void OnFlyoutUpscaleToggled(object sender, RoutedEventArgs e)
+    {
+        if (_enhancingSyncing || _vm is null) return;
+        _vm.IsUpscaleEnabled = FlyoutUpscaleSwitch.IsOn;
+    }
+
+    private void OnFlyoutHdrToggled(object sender, RoutedEventArgs e)
+    {
+        if (_enhancingSyncing || _vm is null) return;
+        _vm.IsHdrEnabled = FlyoutHdrSwitch.IsOn;
+    }
+
+    private void OnFlyoutInterpChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_enhancingSyncing || _vm is null || FlyoutInterpCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        _vm.InterpolationLevel = int.Parse(tag);
+    }
+
+    private void OnFlyoutDecodeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_enhancingSyncing || _vm is null || FlyoutDecodeCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        _vm.DecodeModeIndex = int.Parse(tag);
+    }
 }
+

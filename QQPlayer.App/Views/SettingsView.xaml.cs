@@ -24,6 +24,8 @@ public sealed partial class SettingsView : Page
         HiddenFoldersList.ItemsSource = _vm.HiddenFolders;
 
         GpuText.Text = _vm.GpuSummary;
+        var exeTime = System.IO.File.GetLastWriteTime(typeof(App).Assembly.Location);
+        AppVersionText.Text = $"v1.0.0 (WinUI 3 + libmpv 内核 · 构建于 {exeTime:yyyy-MM-dd HH:mm})";
         UpscaleSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
         HdrSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
         if (!_vm.HasNvidiaGpu)
@@ -43,13 +45,32 @@ public sealed partial class SettingsView : Page
         UpscaleSwitch.IsOn = _vm.UpscaleEnabled;
         HdrSwitch.IsOn = _vm.HdrEnabled;
         InterpCombo.SelectedIndex = _vm.InterpolationLevel;
+        SelectComboByTag(SkipBackwardCombo, _vm.SkipBackwardSeconds.ToString());
+        SelectComboByTag(SkipForwardCombo, _vm.SkipForwardSeconds.ToString());
 
         _vm.AddFolderRequested -= OnAddFolderRequested;
         _vm.AddFolderRequested += OnAddFolderRequested;
+        JellyfinUrlBox.Text = _vm.JellyfinServerUrl;
+        JellyfinUserBox.Text = _vm.JellyfinUserName;
+        JellyfinCertSwitch.IsOn = _vm.JellyfinIgnoreCert;
+        JellyfinStatusText.Text = _vm.JellyfinStatus;
         ShowHiddenSwitch.IsOn = _vm.ShowHiddenFolders;
         await _vm.LoadAsync();
         FoldersEmpty.Visibility = _vm.Folders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         HiddenEmpty.Visibility = _vm.HiddenFolders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void SelectComboByTag(ComboBox combo, string tag)
+    {
+        foreach (var item in combo.Items.OfType<ComboBoxItem>())
+        {
+            if (item.Tag as string == tag)
+            {
+                combo.SelectedItem = item;
+                return;
+            }
+        }
+        if (combo.Items.Count > 0 && combo.SelectedIndex < 0) combo.SelectedIndex = 2;
     }
 
     private void OnAddFolderRequested() => _ = PickFolderAsync();
@@ -77,6 +98,31 @@ public sealed partial class SettingsView : Page
         if (folder is null) return;
         await _vm.AddFolderAsync(folder.Path);
         FoldersEmpty.Visibility = _vm.Folders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnJellyfinConnectClick(object sender, RoutedEventArgs e)
+    {
+        _vm.JellyfinServerUrl = JellyfinUrlBox.Text.Trim();
+        _vm.JellyfinUserName = JellyfinUserBox.Text.Trim();
+        _vm.JellyfinPassword = JellyfinPassBox.Password;
+        _vm.JellyfinIgnoreCert = JellyfinCertSwitch.IsOn;
+        JellyfinConnectButton.IsEnabled = false;
+        try
+        {
+            await _vm.ConnectJellyfinAsync();
+            JellyfinStatusText.Text = _vm.JellyfinStatus;
+            JellyfinPassBox.Password = string.Empty;
+        }
+        finally
+        {
+            JellyfinConnectButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnJellyfinDisconnectClick(object sender, RoutedEventArgs e)
+    {
+        await _vm.DisconnectJellyfinAsync();
+        JellyfinStatusText.Text = _vm.JellyfinStatus;
     }
 
     private void OnAddFolderClick(object sender, RoutedEventArgs e) => _vm.RequestAddFolder();
@@ -133,5 +179,25 @@ public sealed partial class SettingsView : Page
         if (_vm is null || InterpCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
         _vm.InterpolationLevel = int.Parse(tag);
         _vm.Save();
+    }
+
+    private void OnSkipBackwardChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_vm is null || SkipBackwardCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        if (int.TryParse(tag, out var seconds))
+        {
+            _vm.SkipBackwardSeconds = seconds;
+            _vm.Save();
+        }
+    }
+
+    private void OnSkipForwardChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_vm is null || SkipForwardCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        if (int.TryParse(tag, out var seconds))
+        {
+            _vm.SkipForwardSeconds = seconds;
+            _vm.Save();
+        }
     }
 }

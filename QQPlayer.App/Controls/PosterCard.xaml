@@ -3,72 +3,173 @@
     x:Class="QQPlayer.App.Controls.PosterCard"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Width="200"
-    Height="290"
-    CornerRadius="10"
+    Width="250"
+    Height="185"
     PointerEntered="OnPointerEntered"
     PointerExited="OnPointerExited">
 
     <Border
         x:Name="CardBorder"
         Background="{StaticResource CardBackgroundBrush}"
-        CornerRadius="10"
-        BorderBrush="#33FFFFFF"
+        CornerRadius="{StaticResource CardCornerRadius}"
+        BorderBrush="{StaticResource CardBorderBrush}"
         BorderThickness="1">
+        <Border.ContextFlyout>
+            <MenuFlyout>
+                <MenuFlyoutItem Text="播放" Click="OnPlayClick">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="从头开始播放" Click="OnPlayFromStartClick">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="标记为已看 / 未看" Click="OnToggleWatchedClick">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="在文件资源管理器中定位" Click="OnOpenInExplorerClick">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xEC50;" FontFamily="Segoe Fluent Icons" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+                <MenuFlyoutItem Text="复制文件路径" Click="OnCopyPathClick">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xE8C8;" FontFamily="Segoe Fluent Icons" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
+            </MenuFlyout>
+        </Border.ContextFlyout>
+
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="140" />
                 <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Thumbnail / placeholder -->
-            <Grid>
+            <!-- 16:9 Thumbnail Area -->
+            <Grid Grid.Row="0" CornerRadius="10,10,0,0">
                 <Image
                     x:Name="ThumbnailImage"
                     Stretch="UniformToFill"
                     IsTapEnabled="False" />
-                <Grid x:Name="Placeholder" Background="#FF2A2A2A">
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
-                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="36" Foreground="#66888888" />
+                <Grid x:Name="Placeholder" Background="#16181D">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6">
+                        <FontIcon Glyph="&#xE714;" FontFamily="Segoe Fluent Icons" FontSize="32" Foreground="#33FFFFFF" />
                     </StackPanel>
                 </Grid>
 
-                <!-- Duration badge -->
+                <!-- Format & Quality Badges (Top Left) -->
+                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0">
+                    <Border
+                        x:Name="QualityBadge"
+                        Background="#CC0D0E12"
+                        BorderBrush="#33FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="5,1"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="QualityText" FontSize="10" FontWeight="Bold" Foreground="#FFFBBF24" />
+                    </Border>
+                    <Border
+                        x:Name="HdrBadge"
+                        Background="#CC0D0E12"
+                        BorderBrush="#33FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="5,1"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="HdrText" FontSize="10" FontWeight="Bold" Foreground="#FF60A5FA" />
+                    </Border>
+                    <Border
+                        x:Name="CodecBadge"
+                        Background="#CC0D0E12"
+                        BorderBrush="#22FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="4,1"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="CodecText" FontSize="9" FontWeight="SemiBold" Foreground="#FF9CA3AF" />
+                    </Border>
+                </StackPanel>
+
+                <!-- Hover Play Button Overlay -->
+                <Grid x:Name="HoverOverlay" Background="#40000000" Visibility="Collapsed">
+                    <Border Background="#E66366F1" CornerRadius="22" Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="White" Margin="2,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </Grid>
+
+                <!-- Duration badge (Bottom Right) -->
                 <Border
                     HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                    Margin="0,0,8,8"
-                    Background="#CC000000" CornerRadius="6" Padding="6,2">
-                    <TextBlock Text="{Binding DurationText}" FontSize="11" Foreground="White" />
+                    Margin="0,0,6,6"
+                    Background="#D9000000" CornerRadius="4" Padding="6,2"
+                    BorderBrush="#22FFFFFF" BorderThickness="1">
+                    <TextBlock Text="{Binding DurationText}" FontSize="11" FontWeight="SemiBold" Foreground="White" />
                 </Border>
 
-                <!-- Playing indicator -->
+                <!-- Playing indicator (Top Left if playing) -->
                 <Border
                     x:Name="PlayingBadge"
                     HorizontalAlignment="Left" VerticalAlignment="Top"
-                    Margin="8,8,0,0"
-                    Background="{StaticResource AccentBrush}" CornerRadius="10" Padding="8,3"
+                    Margin="6,6,0,0"
+                    Background="{StaticResource AccentBrush}" CornerRadius="4" Padding="6,2"
                     Visibility="Collapsed">
-                    <TextBlock Text="播放中" FontSize="10" Foreground="White" />
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <FontIcon Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="10" Foreground="White" />
+                        <TextBlock Text="播放中" FontSize="10" FontWeight="SemiBold" Foreground="White" />
+                    </StackPanel>
                 </Border>
-            </Grid>
 
-            <!-- Title + progress -->
-            <StackPanel Grid.Row="1" Padding="10,8" Spacing="4">
-                <TextBlock
-                    Text="{Binding Title}"
-                    FontSize="13"
-                    FontWeight="SemiBold"
-                    TextTrimming="CharacterEllipsis"
-                    MaxLines="2" />
+                <!-- Watched Badge (Top Right) -->
+                <Border
+                    x:Name="WatchedBadge"
+                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,6,6,0"
+                    Background="#E610B981" CornerRadius="4" Padding="4"
+                    Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="11" Foreground="White" />
+                </Border>
+
+                <!-- Embedded Progress Bar at the bottom of thumbnail -->
                 <ProgressBar
                     x:Name="Progress"
                     Height="3"
                     Maximum="1"
                     Value="{Binding ProgressFraction}"
+                    VerticalAlignment="Bottom"
                     Visibility="Collapsed"
                     Foreground="{StaticResource AccentBrush}"
-                    Background="#33FFFFFF" />
-            </StackPanel>
+                    Background="#44000000" />
+            </Grid>
+
+            <!-- Title & Metadata -->
+            <Grid Grid.Row="1" Padding="10,6" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Text="{Binding Title}"
+                    FontSize="12"
+                    FontWeight="SemiBold"
+                    Foreground="{StaticResource TextPrimaryBrush}"
+                    TextTrimming="CharacterEllipsis"
+                    MaxLines="1"
+                    ToolTipService.ToolTip="{Binding Title}" />
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{Binding RemainingText}"
+                    FontSize="10"
+                    Foreground="{StaticResource TextSecondaryBrush}"
+                    Margin="6,0,0,0"
+                    VerticalAlignment="Center" />
+            </Grid>
         </Grid>
     </Border>
 </UserControl>

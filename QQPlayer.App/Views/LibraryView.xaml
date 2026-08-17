@@ -7,7 +7,7 @@
     xmlns:vm="using:QQPlayer.App.ViewModels"
     NavigationCacheMode="Required">
 
-    <Grid Padding="24,16" RowSpacing="12">
+    <Grid Padding="32,24" RowSpacing="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -15,104 +15,145 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Header -->
+        <!-- Header: Title, Stats Badge & Actions -->
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                <TextBlock Text="媒体库" FontSize="28" FontWeight="Bold" />
+
+            <!-- Left: Title + Stats -->
+            <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                <TextBlock Text="媒体库" FontSize="26" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                
+                <!-- Stats Summary Badge -->
+                <Border
+                    Background="#1A6366F1"
+                    BorderBrush="#336366F1"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10,4"
+                    VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{StaticResource AccentBrush}" />
+                        <TextBlock Text="{Binding StatsSummary}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Scan Progress -->
                 <ProgressRing
-                    x:Name="ScanRing" Width="18" Height="18" IsActive="False"
+                    x:Name="ScanRing" Width="16" Height="16" IsActive="False"
                     Visibility="Collapsed" VerticalAlignment="Center" />
-                <TextBlock x:Name="ScanText" VerticalAlignment="Center" Foreground="#88FFFFFF" />
+                <TextBlock x:Name="ScanText" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+
+            <!-- Right: Search & Actions -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBox
                     x:Name="SearchBox"
-                    Width="220"
-                    PlaceholderText="搜索标题或文件名"
+                    Width="240"
+                    PlaceholderText="搜索影片或剧集..."
+                    CornerRadius="16"
+                    Padding="12,6"
                     TextChanged="OnSearchTextChanged" />
-                <Button x:Name="OpenFileButton" Click="OnOpenFileClick" ToolTipService.ToolTip="打开文件">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE8E5;" FontFamily="Segoe Fluent Icons" FontSize="14" />
-                        <TextBlock Text="打开文件" />
+                
+                <Button x:Name="OpenFileButton" Click="OnOpenFileClick" ToolTipService.ToolTip="打开视频文件" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="10,6">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8E5;" FontFamily="Segoe Fluent Icons" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="打开文件" FontSize="12" FontWeight="Medium" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="AddFolderButton" Click="OnAddFolderClick">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="14" />
-                        <TextBlock Text="添加文件夹" />
+
+                <Button x:Name="AddFolderButton" Click="OnAddFolderClick" Background="{StaticResource AccentBrush}" Foreground="White" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="10,6">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="13" Foreground="White" />
+                        <TextBlock Text="添加文件夹" FontSize="12" FontWeight="SemiBold" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="RescanButton" Click="OnRescanClick" ToolTipService.ToolTip="重新扫描">
-                    <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" FontSize="14" />
+
+                <Button x:Name="RescanButton" Click="OnRescanClick" ToolTipService.ToolTip="重新扫描媒体库" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="8,6">
+                    <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
                 </Button>
-                <ToggleButton x:Name="ViewToggle" Click="OnViewToggleClick" ToolTipService.ToolTip="网格 / 列表">
-                    <FontIcon x:Name="ViewToggleIcon" Glyph="&#xE8FD;" FontFamily="Segoe Fluent Icons" FontSize="14" />
+
+                <ToggleButton x:Name="ViewToggle" Click="OnViewToggleClick" ToolTipService.ToolTip="网格 / 列表视图切换" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="8,6">
+                    <FontIcon x:Name="ViewToggleIcon" Glyph="&#xE8FD;" FontFamily="Segoe Fluent Icons" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
                 </ToggleButton>
             </StackPanel>
         </Grid>
 
-        <!-- Breadcrumb -->
+        <!-- Breadcrumb Navigation Pills -->
         <Grid Grid.Row="1" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Button x:Name="UpButton" Click="OnNavigateUpClick" Visibility="Collapsed"
-                    Background="Transparent" BorderThickness="0" Padding="6" ToolTipService.ToolTip="返回上级目录">
-                <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="14" />
+                    Background="#14FFFFFF" BorderThickness="0" Padding="8,4" CornerRadius="12" ToolTipService.ToolTip="返回上级目录">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                    <TextBlock Text="返回" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
             </Button>
             <ItemsControl x:Name="BreadcrumbList" Grid.Column="1" VerticalAlignment="Center">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal" Spacing="4" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:BreadcrumbSegment">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Button
                                 Content="{Binding Title}"
                                 Tag="{Binding Path=Path}"
                                 Click="OnBreadcrumbClick"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="4,2"
-                                FontSize="13"
-                                Foreground="#AAFFFFFF" />
-                            <TextBlock Text="/" Foreground="#66FFFFFF" VerticalAlignment="Center" />
+                                Background="#14FFFFFF"
+                                BorderBrush="{StaticResource CardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="10,4"
+                                FontSize="12"
+                                FontWeight="Medium"
+                                Foreground="{StaticResource TextPrimaryBrush}" />
+                            <FontIcon Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons" FontSize="10" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </Grid>
 
-        <!-- Continue watching -->
-        <StackPanel Grid.Row="2" x:Name="ContinuePanel" Visibility="Collapsed" Spacing="8">
-            <TextBlock Text="继续观看" FontSize="16" FontWeight="SemiBold" />
+        <!-- Continue watching Shelf -->
+        <StackPanel Grid.Row="2" x:Name="ContinuePanel" Visibility="Collapsed" Spacing="10">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Border Background="#1AF59E0B" BorderBrush="#33F59E0B" BorderThickness="1" CornerRadius="10" Padding="6,2">
+                    <TextBlock Text="🔥 继续观看" FontWeight="Bold" FontSize="11" Foreground="#FFF59E0B" />
+                </Border>
+                <TextBlock Text="从上次暂停处继续播放" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
             <GridView
                 x:Name="ContinueList"
                 SelectionMode="None"
                 IsItemClickEnabled="True"
                 ItemClick="OnItemClick"
-                Height="200">
+                Height="195"
+                ScrollViewer.HorizontalScrollMode="Enabled"
+                ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                ScrollViewer.VerticalScrollMode="Disabled"
+                ScrollViewer.VerticalScrollBarVisibility="Disabled">
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="1" ItemWidth="180" ItemHeight="190" />
+                        <ItemsWrapGrid Orientation="Vertical" MaximumRowsOrColumns="1" ItemWidth="260" ItemHeight="190" />
                     </ItemsPanelTemplate>
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="vm:LibraryItemViewModel">
-                        <controls:PosterCard Item="{x:Bind}" Width="160" Height="180" />
+                        <controls:PosterCard Item="{x:Bind}" Width="250" Height="185" />
                     </DataTemplate>
                 </GridView.ItemTemplate>
             </GridView>
         </StackPanel>
 
-        <!-- One vertical scroller: folders + files wrap to the window width, then grow downward. -->
+        <!-- Main Content Area (Directories + Videos) -->
         <ScrollViewer
             Grid.Row="3"
             x:Name="LibraryScroller"
@@ -120,14 +161,15 @@
             HorizontalScrollBarVisibility="Disabled"
             VerticalScrollBarVisibility="Auto"
             VerticalScrollMode="Auto">
-            <StackPanel Spacing="16" Padding="0,8,0,24">
+            <StackPanel Spacing="22" Padding="0,4,0,32">
+                <!-- Subdirectories -->
                 <ItemsRepeater x:Name="DirList">
                     <ItemsRepeater.Layout>
                         <UniformGridLayout
-                            MinItemWidth="148"
-                            MinItemHeight="118"
-                            MinColumnSpacing="8"
-                            MinRowSpacing="8"
+                            MinItemWidth="220"
+                            MinItemHeight="86"
+                            MinColumnSpacing="14"
+                            MinRowSpacing="14"
                             ItemsStretch="Fill"
                             ItemsJustification="Start" />
                     </ItemsRepeater.Layout>
@@ -136,37 +178,75 @@
                             <Button
                                 Click="OnDirectoryButtonClick"
                                 Tag="{x:Bind FullPath}"
-                                MinWidth="148"
-                                Height="118"
-                                Margin="0,0,8,8"
-                                Padding="8"
-                                Background="#22FFFFFF"
-                                BorderThickness="0"
-                                CornerRadius="8"
+                                MinWidth="220"
+                                MaxWidth="280"
+                                Height="86"
+                                Padding="14,10"
+                                Background="{StaticResource CardBackgroundBrush}"
+                                BorderBrush="{StaticResource CardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource CardCornerRadius}"
                                 HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
                                 Opacity="{x:Bind TileOpacity}">
                                 <Button.ContextFlyout>
                                     <MenuFlyout Opening="OnFolderMenuOpening">
-                                        <MenuFlyoutItem Text="隐藏" Click="OnHideFolderClick" />
-                                        <MenuFlyoutItem Text="删除" Click="OnDeleteFolderClick" />
+                                        <MenuFlyoutItem Text="隐藏目录" Click="OnHideFolderClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xED1A;" FontFamily="Segoe Fluent Icons" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="删除目录索引" Click="OnDeleteFolderClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
                                     </MenuFlyout>
                                 </Button.ContextFlyout>
-                                <StackPanel Spacing="6" HorizontalAlignment="Stretch">
-                                    <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="40" Foreground="#FFD6A94B" HorizontalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind Name}" FontSize="13" TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="2" />
-                                </StackPanel>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="54" Height="54" Background="#26F59E0B" BorderBrush="#33F59E0B" BorderThickness="1" CornerRadius="12" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="28" Foreground="#FFFBBF24" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                        <TextBlock Text="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <Border Background="#14FFFFFF" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                            <TextBlock Text="{x:Bind CountText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon
+                                            Glyph="&#xE73E;"
+                                            FontFamily="Segoe Fluent Icons"
+                                            FontSize="15"
+                                            Foreground="#FF10B981"
+                                            VerticalAlignment="Center"
+                                            Opacity="{x:Bind PlayedOpacity}" />
+                                        <FontIcon
+                                            Glyph="&#xE76C;"
+                                            FontFamily="Segoe Fluent Icons"
+                                            FontSize="12"
+                                            Foreground="{StaticResource TextTertiaryBrush}"
+                                            VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
 
+                <!-- Grid View (16:9 Widescreen Cards) -->
                 <ItemsRepeater x:Name="PosterList">
                     <ItemsRepeater.Layout>
                         <UniformGridLayout
-                            MinItemWidth="200"
-                            MinItemHeight="290"
-                            MinColumnSpacing="12"
-                            MinRowSpacing="12"
+                            MinItemWidth="250"
+                            MinItemHeight="185"
+                            MinColumnSpacing="16"
+                            MinRowSpacing="16"
                             ItemsStretch="None"
                             ItemsJustification="Start" />
                     </ItemsRepeater.Layout>
@@ -185,9 +265,10 @@
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
 
+                <!-- Flat List View -->
                 <ItemsRepeater x:Name="FlatList" Visibility="Collapsed">
                     <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Vertical" Spacing="0" />
+                        <StackLayout Orientation="Vertical" Spacing="6" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:LibraryItemViewModel">
@@ -196,25 +277,33 @@
                                 Tag="{x:Bind}"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="0">
-                                <Grid Padding="12,10" ColumnSpacing="16">
+                                Background="{StaticResource CardBackgroundBrush}"
+                                BorderBrush="{StaticResource CardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{StaticResource DefaultCornerRadius}"
+                                Padding="14,10">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="90" />
+                                        <ColumnDefinition Width="140" />
+                                        <ColumnDefinition Width="80" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="{StaticResource AccentBrush}" />
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Path=Path}" FontSize="11" Foreground="#88FFFFFF" TextTrimming="CharacterEllipsis" />
+                                    <FontIcon Glyph="&#xE714;" FontFamily="Segoe Fluent Icons" FontSize="16"
+                                              Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="{Binding Path=Path}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
-                                    <ProgressBar Grid.Column="2" Width="120" Height="3" Maximum="1"
+                                    <Border Grid.Column="2" Background="#CC0D0E12" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center" Visibility="{Binding QualityVisibility}">
+                                        <TextBlock Text="{Binding QualityTag}" FontSize="10" FontWeight="Bold" Foreground="#FFFBBF24" />
+                                    </Border>
+                                    <ProgressBar Grid.Column="3" Width="120" Height="4" Maximum="1"
                                                  Value="{Binding ProgressFraction}" VerticalAlignment="Center"
-                                                 Foreground="{StaticResource AccentBrush}" Background="#33FFFFFF" />
-                                    <TextBlock Grid.Column="3" Text="{Binding DurationText}" HorizontalAlignment="Right" Foreground="#AAFFFFFF" />
+                                                 Foreground="{StaticResource AccentBrush}" Background="#33FFFFFF"
+                                                 CornerRadius="2" />
+                                    <TextBlock Grid.Column="4" Text="{Binding DurationText}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
                                 </Grid>
                             </Button>
                         </DataTemplate>
@@ -223,12 +312,23 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Grid Grid.Row="3" x:Name="EmptyState" Visibility="Collapsed" Margin="0,24,0,0">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-                <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="48" Foreground="#66FFFFFF" HorizontalAlignment="Center" />
-                <TextBlock x:Name="EmptyTitle" Text="此目录为空" FontSize="20" HorizontalAlignment="Center" />
-                <TextBlock Text="点击「添加文件夹」把本地视频目录加入媒体库，或拖放文件到窗口播放" Foreground="#88FFFFFF" HorizontalAlignment="Center" />
-            </StackPanel>
+        <!-- Empty State -->
+        <Grid Grid.Row="3" x:Name="EmptyState" Visibility="Collapsed" Margin="0,32,0,0">
+            <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="40,32" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="360">
+                    <Border Background="#1A6366F1" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="28" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock x:Name="EmptyTitle" Text="此目录暂无视频" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="点击「添加文件夹」将本地视频目录加入媒体库，或直接将视频文件拖放至窗口播放。" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" LineHeight="20" />
+                    <Button Click="OnAddFolderClick" HorizontalAlignment="Center" Background="{StaticResource AccentBrush}" Foreground="White" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="16,8">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="12" />
+                            <TextBlock Text="添加文件夹" FontWeight="SemiBold" FontSize="13" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
         </Grid>
     </Grid>
 </Page>

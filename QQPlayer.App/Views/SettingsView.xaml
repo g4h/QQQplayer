@@ -8,45 +8,51 @@
     NavigationCacheMode="Required">
 
     <ScrollViewer>
-        <StackPanel Padding="24,16" Spacing="24" MaxWidth="860" HorizontalAlignment="Left">
+        <StackPanel Padding="28,20" Spacing="24" MaxWidth="900" HorizontalAlignment="Left">
 
-            <TextBlock Text="设置" FontSize="28" FontWeight="Bold" />
+            <!-- Title -->
+            <TextBlock Text="设置" FontSize="26" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
 
-            <StackPanel Spacing="12">
+            <!-- Group 1: Media Library Management -->
+            <StackPanel Spacing="10">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="媒体库文件夹" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" x:Name="AddFolderButton" Click="OnAddFolderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="14" />
-                            <TextBlock Text="添加文件夹" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="{StaticResource AccentBrush}" />
+                        <TextBlock Text="本地媒体库管理" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="AddFolderButton" Click="OnAddFolderClick" CornerRadius="{StaticResource DefaultCornerRadius}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="12" />
+                            <TextBlock Text="添加文件夹" FontSize="12" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
                 </Grid>
-                <Border Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="12">
-                    <StackPanel>
-                        <TextBlock x:Name="FoldersEmpty" Text="尚未添加媒体库文件夹" Margin="4" Visibility="Collapsed" />
+
+                <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,12">
+                    <StackPanel Spacing="10">
+                        <TextBlock x:Name="FoldersEmpty" Text="尚未添加任何本地媒体库文件夹，点击右上角添加" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13" Margin="4" Visibility="Collapsed" />
                         <ItemsControl x:Name="FoldersList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:LibraryFolderViewModel">
-                                    <Grid Margin="0,4" ColumnSpacing="12">
+                                    <Grid Margin="0,6" ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Path=Path}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding LibraryName}" FontSize="11" Opacity="0.7" />
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Path=Path}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="{Binding LibraryName}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
                                         </StackPanel>
                                         <ToggleSwitch Grid.Column="1" Header="启用" IsOn="{Binding IsActive, Mode=TwoWay}" VerticalAlignment="Center" />
-                                        <ToggleSwitch Grid.Column="2" Header="递归" IsOn="{Binding Recursive, Mode=TwoWay}" VerticalAlignment="Center" />
-                                        <Button Grid.Column="3" Tag="{Binding}" Click="OnRemoveFolderClick" VerticalAlignment="Center" BorderThickness="0">
-                                            <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" FontSize="14" />
+                                        <ToggleSwitch Grid.Column="2" Header="递归子目录" IsOn="{Binding Recursive, Mode=TwoWay}" VerticalAlignment="Center" />
+                                        <Button Grid.Column="3" Tag="{Binding}" Click="OnRemoveFolderClick" VerticalAlignment="Center" BorderThickness="0" Background="Transparent" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="移除文件夹">
+                                            <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="#FFEF4444" />
                                         </Button>
                                     </Grid>
                                 </DataTemplate>
@@ -56,17 +62,36 @@
                 </Border>
             </StackPanel>
 
-            <StackPanel Spacing="12">
-                <TextBlock Text="隐藏的目录" FontSize="18" FontWeight="SemiBold" />
-                <ToggleSwitch
-                    x:Name="ShowHiddenSwitch"
-                    Header="在媒体库中显示已隐藏的目录"
-                    OnContent="显示（半透明）"
-                    OffContent="不显示"
-                    Toggled="OnShowHiddenToggled" />
-                <Border Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="12">
-                    <StackPanel>
-                        <TextBlock x:Name="HiddenEmpty" Text="没有隐藏的目录" Margin="4" Visibility="Collapsed" />
+            <!-- Group 2: Hidden Folders Management -->
+            <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xED1A;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="{StaticResource AccentBrush}" />
+                    <TextBlock Text="隐藏目录控制" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,12">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="在媒体库中显示已隐藏目录" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="开启后隐藏的文件夹将以半透明状态展示，方便重新恢复" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="ShowHiddenSwitch"
+                                OnContent="显示"
+                                OffContent="隐藏"
+                                Toggled="OnShowHiddenToggled"
+                                VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" Margin="0,4" />
+
+                        <TextBlock x:Name="HiddenEmpty" Text="当前没有被隐藏的目录" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Visibility="Collapsed" />
                         <ItemsControl x:Name="HiddenFoldersList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -76,10 +101,10 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                            <TextBlock Text="{Binding Path=Path}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="{Binding Path=Path}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <Button Grid.Column="1" Content="取消隐藏" Tag="{Binding}" Click="OnUnhideFolderClick" />
+                                        <Button Grid.Column="1" Content="取消隐藏" Tag="{Binding}" Click="OnUnhideFolderClick" CornerRadius="{StaticResource DefaultCornerRadius}" FontSize="12" />
                                     </Grid>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -88,52 +113,237 @@
                 </Border>
             </StackPanel>
 
-            <StackPanel Spacing="12">
-                <TextBlock Text="解码" FontSize="18" FontWeight="SemiBold" />
-                <ComboBox x:Name="DecodeCombo" Width="320" SelectionChanged="OnDecodeChanged" HorizontalAlignment="Left">
-                    <ComboBoxItem Content="自动 (NVDEC → D3D11VA → 软解)" Tag="0" />
-                    <ComboBoxItem Content="NVDEC (NVIDIA)" Tag="1" />
-                    <ComboBoxItem Content="D3D11VA" Tag="2" />
-                    <ComboBoxItem Content="纯软件解码" Tag="3" />
-                </ComboBox>
-                <ToggleSwitch
-                    x:Name="CompatibilitySwitch"
-                    Header="兼容模式"
-                    OnContent="纯软件解码兜底，兼容性优先"
-                    OffContent="性能模式，GPU 硬解优先"
-                    Toggled="OnCompatibilityToggled" />
-            </StackPanel>
-
-            <StackPanel x:Name="RtxPanel" Spacing="12">
-                <TextBlock Text="画面增强" FontSize="18" FontWeight="SemiBold" />
-                <ToggleSwitch
-                    x:Name="UpscaleSwitch"
-                    Header="RTX 超分 (VSR)"
-                    OnContent="已开启：d3d11vpp 滤镜 + 驱动 VSR"
-                    OffContent="关闭"
-                    Toggled="OnUpscaleToggled" />
-                <ToggleSwitch
-                    x:Name="HdrSwitch"
-                    Header="RTX HDR"
-                    OnContent="已开启：SDR→HDR10（需 NVIDIA 应用里打开 RTX Video HDR）"
-                    OffContent="关闭"
-                    Toggled="OnHdrToggled" />
-                <StackPanel Spacing="4">
-                    <TextBlock Text="运动插帧 (mpv)" FontWeight="SemiBold" />
-                    <TextBlock x:Name="InterpHint" Foreground="#88FFFFFF" FontSize="12" />
-                    <ComboBox x:Name="InterpCombo" Width="320" HorizontalAlignment="Left" SelectionChanged="OnInterpChanged">
-                        <ComboBoxItem Content="关" Tag="0" />
-                        <ComboBoxItem Content="标准" Tag="1" />
-                        <ComboBoxItem Content="流畅" Tag="2" />
-                    </ComboBox>
+            <!-- Group 3: Jellyfin Server Integration -->
+            <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE774;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="#FF00A4DC" />
+                    <TextBlock Text="Jellyfin 媒体服务器" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
                 </StackPanel>
-                <TextBlock x:Name="RifeHint" Foreground="#66FFFFFF" FontSize="11" TextWrapping="Wrap" />
+
+                <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,14">
+                    <StackPanel Spacing="14">
+                        <TextBox x:Name="JellyfinUrlBox" Header="服务器地址 (URL)" PlaceholderText="http://192.168.1.10:8096" CornerRadius="{StaticResource DefaultCornerRadius}" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Grid.Column="0" x:Name="JellyfinUserBox" Header="用户名" CornerRadius="{StaticResource DefaultCornerRadius}" />
+                            <PasswordBox Grid.Column="1" x:Name="JellyfinPassBox" Header="密码" CornerRadius="{StaticResource DefaultCornerRadius}" />
+                        </Grid>
+                        <ToggleSwitch x:Name="JellyfinCertSwitch" Header="忽略 SSL 证书错误 (适用于自签名内网 HTTPS)" />
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button x:Name="JellyfinConnectButton" Content="连接服务器" Click="OnJellyfinConnectClick" Background="{StaticResource AccentBrush}" Foreground="White" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="16,6" FontWeight="SemiBold" />
+                            <Button x:Name="JellyfinDisconnectButton" Content="断开连接" Click="OnJellyfinDisconnectClick" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="16,6" />
+                        </StackPanel>
+                        <Border Background="#1400A4DC" BorderBrush="#3300A4DC" BorderThickness="1" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="12,8">
+                            <TextBlock x:Name="JellyfinStatusText" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </Border>
             </StackPanel>
 
-            <StackPanel Spacing="12">
-                <TextBlock Text="硬件信息" FontSize="18" FontWeight="SemiBold" />
-                <TextBlock x:Name="GpuText" Foreground="#88FFFFFF" FontSize="12" />
+            <!-- Group 4: Playback & Hardware Decoding -->
+            <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="{StaticResource AccentBrush}" />
+                    <TextBlock Text="播放与硬件解码" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,14">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="硬件解码模式" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="推荐选择 NVDEC (N卡专属) 或 D3D11VA 硬解以降低 CPU 占用" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="DecodeCombo" Width="280" SelectionChanged="OnDecodeChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
+                                <ComboBoxItem Content="自动 (NVDEC → D3D11VA → 软解)" Tag="0" />
+                                <ComboBoxItem Content="NVDEC (NVIDIA 硬件解码)" Tag="1" />
+                                <ComboBoxItem Content="D3D11VA (通用 Direct3D 11)" Tag="2" />
+                                <ComboBoxItem Content="纯软件解码 (兼容优先)" Tag="3" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- Skip Backward Step -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="快退步长 (秒)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="按下快退按钮或 ← 方向键时倒退的时间" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="SkipBackwardCombo" Width="200" SelectionChanged="OnSkipBackwardChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
+                                <ComboBoxItem Content="3 秒" Tag="3" />
+                                <ComboBoxItem Content="5 秒" Tag="5" />
+                                <ComboBoxItem Content="10 秒 (默认)" Tag="10" />
+                                <ComboBoxItem Content="15 秒" Tag="15" />
+                                <ComboBoxItem Content="30 秒" Tag="30" />
+                                <ComboBoxItem Content="60 秒" Tag="60" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- Skip Forward Step -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="快进步长 (秒)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="按下快进按钮或 → 方向键时前进的时间" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="SkipForwardCombo" Width="200" SelectionChanged="OnSkipForwardChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
+                                <ComboBoxItem Content="3 秒" Tag="3" />
+                                <ComboBoxItem Content="5 秒" Tag="5" />
+                                <ComboBoxItem Content="10 秒 (默认)" Tag="10" />
+                                <ComboBoxItem Content="15 秒" Tag="15" />
+                                <ComboBoxItem Content="30 秒" Tag="30" />
+                                <ComboBoxItem Content="60 秒" Tag="60" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="纯软件兼容模式" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="遇到老旧或非常规编码出现花屏卡顿故障时可开启" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="CompatibilitySwitch"
+                                OnContent="纯软解"
+                                OffContent="GPU 硬解"
+                                Toggled="OnCompatibilityToggled"
+                                VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </StackPanel>
+
+            <!-- Group 5: NVIDIA RTX Video Enhancement -->
+            <StackPanel x:Name="RtxPanel" Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE950;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="#FF10B981" />
+                    <TextBlock Text="NVIDIA RTX 画面增强" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,14">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="RTX 超分辨率 (VSR)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="利用 Tensor Core 实时 AI 超采样提升低分辨率视频清晰度" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="UpscaleSwitch"
+                                OnContent="已开启"
+                                OffContent="已关闭"
+                                Toggled="OnUpscaleToggled"
+                                VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="RTX Video HDR" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="将 SDR 视频智能映射为 HDR10 高动态范围画质" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="HdrSwitch"
+                                OnContent="已开启"
+                                OffContent="已关闭"
+                                Toggled="OnHdrToggled"
+                                VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="运动插帧 (Motion Interpolation)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="InterpHint" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="InterpCombo" Width="200" SelectionChanged="OnInterpChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
+                                <ComboBoxItem Content="关" Tag="0" />
+                                <ComboBoxItem Content="标准 (60fps)" Tag="1" />
+                                <ComboBoxItem Content="流畅 (高刷新率)" Tag="2" />
+                            </ComboBox>
+                        </Grid>
+                        <TextBlock x:Name="RifeHint" Foreground="{StaticResource TextTertiaryBrush}" FontSize="11" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Group 6: Hardware & About -->
+            <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE946;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="{StaticResource AccentBrush}" />
+                    <TextBlock Text="硬件信息与关于" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,14">
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE7F4;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="GPU 硬件与显示适配器" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="GpuText" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE714;" FontFamily="Segoe Fluent Icons" FontSize="18" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Qplayer 媒体播放器" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="AppVersionText" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
         </StackPanel>
     </ScrollViewer>
 </Page>
+

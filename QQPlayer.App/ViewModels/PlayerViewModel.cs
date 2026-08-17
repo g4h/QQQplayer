@@ -78,6 +78,19 @@ public partial class PlayerViewModel : ObservableObject
     public bool InterpolationEngineAvailable => true;
     public string InterpolationEngineName => "mpv 运动插帧";
 
+    [ObservableProperty]
+    private int skipBackwardSeconds = 10;
+
+    [ObservableProperty]
+    private int skipForwardSeconds = 10;
+
+    public void RefreshSkipSettings()
+    {
+        var settings = _settingsStore.Load();
+        SkipBackwardSeconds = settings.SkipBackwardSeconds > 0 ? settings.SkipBackwardSeconds : 10;
+        SkipForwardSeconds = settings.SkipForwardSeconds > 0 ? settings.SkipForwardSeconds : 10;
+    }
+
     public ObservableCollection<MediaTrack> AudioTracks { get; } = new();
     public ObservableCollection<MediaTrack> SubtitleTracks { get; } = new();
 
@@ -89,6 +102,7 @@ public partial class PlayerViewModel : ObservableObject
         _settingsStore = settingsStore;
         HasNvidiaGpu = GpuInfo.HasNvidiaGpu();
         Volume = settingsStore.Load().Volume;
+        RefreshSkipSettings();
 
         if (!HasNvidiaGpu)
         {

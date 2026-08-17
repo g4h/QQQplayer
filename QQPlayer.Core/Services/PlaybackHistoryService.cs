@@ -5,13 +5,34 @@ using QQPlayer.Data.Entities;
 namespace QQPlayer.Core.Services;
 
 /// <summary>Playback progress persistence (SQLite-managed resume points).</summary>
-public sealed class PlaybackHistoryService
+public sealed class PlaybackHistoryService : IPlaybackProgressStore
 {
     private readonly Func<QplayerDbContext> _dbFactory;
 
     public PlaybackHistoryService(Func<QplayerDbContext> dbFactory)
     {
         _dbFactory = dbFactory;
+    }
+
+    Task<double?> IPlaybackProgressStore.GetResumePointAsync(string key, CancellationToken ct)
+    {
+        if (!int.TryParse(key, out var id) || id <= 0) return Task.FromResult<double?>(null);
+        return GetResumePointAsync(id, ct);
+    }
+
+    Task IPlaybackProgressStore.OnPlaybackStartedAsync(string key, double startPosition, CancellationToken ct) =>
+        Task.CompletedTask;
+
+    Task IPlaybackProgressStore.SaveProgressAsync(string key, double position, double duration, bool paused, CancellationToken ct)
+    {
+        if (!int.TryParse(key, out var id) || id <= 0) return Task.CompletedTask;
+        return SaveProgressAsync(id, position, duration, ct);
+    }
+
+    Task IPlaybackProgressStore.OnPlaybackStoppedAsync(string key, double position, double duration, bool completed, CancellationToken ct)
+    {
+        if (!int.TryParse(key, out var id) || id <= 0) return Task.CompletedTask;
+        return completed ? MarkCompletedAsync(id, duration, ct) : SaveProgressAsync(id, position, duration, ct);
     }
 
     public async Task<PlaybackHistory?> GetAsync(int mediaId, CancellationToken ct = default)

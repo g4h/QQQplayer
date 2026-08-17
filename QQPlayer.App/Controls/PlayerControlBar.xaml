@@ -6,43 +6,19 @@
     HorizontalAlignment="Stretch">
 
     <Border
-        Background="#E61C1C1C"
-        CornerRadius="12"
-        BorderBrush="#33FFFFFF"
-        BorderThickness="1">
-        <Grid Padding="12,10" ColumnSpacing="6">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        Background="#E614161D"
+        CornerRadius="{StaticResource OverlayCornerRadius}"
+        BorderBrush="{StaticResource CardBorderBrush}"
+        BorderThickness="1"
+        Padding="16,8">
+        <Grid RowSpacing="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-            <Button Grid.Column="0" Click="OnBackClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="返回媒体库 (Esc)">
-                <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="18" />
-            </Button>
-            <Button Grid.Column="1" x:Name="PrevButton" Click="OnPrevClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="上一集 (P)">
-                <FontIcon Glyph="&#xE892;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
-            <Button Grid.Column="2" x:Name="PlayPauseButton" Click="OnPlayPauseClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False">
-                <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="26" />
-            </Button>
-            <Button Grid.Column="3" x:Name="NextButton" Click="OnNextClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="下一集 (N)">
-                <FontIcon Glyph="&#xE893;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
-            <Button Grid.Column="4" Click="OnSkipForwardClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="前进 10 秒" Visibility="Collapsed">
-                <FontIcon Glyph="&#xE893;" FontFamily="Segoe Fluent Icons" FontSize="18" />
-            </Button>
-
-            <Grid Grid.Column="5" Margin="8,0" ColumnSpacing="8">
+            <!-- Row 0: Seek Slider & Time -->
+            <Grid Grid.Row="0" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -53,6 +29,7 @@
                     Maximum="{Binding Duration, Mode=OneWay}"
                     Value="{Binding Position, Mode=TwoWay}"
                     VerticalAlignment="Center"
+                    Margin="0,-4"
                     PointerPressed="OnSeekPointerPressed"
                     PointerReleased="OnSeekPointerReleased"
                     PointerCaptureLost="OnSeekPointerCaptureLost"
@@ -61,53 +38,144 @@
                     x:Name="TimeText"
                     Grid.Column="1"
                     VerticalAlignment="Center"
-                    FontSize="11"
-                    Foreground="#AAFFFFFF"
+                    FontSize="12"
+                    FontWeight="Medium"
+                    Foreground="{StaticResource TextSecondaryBrush}"
                     Text="0:00 / 0:00" />
             </Grid>
 
-            <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button x:Name="MuteButton" Click="OnMuteClick" Background="Transparent" BorderThickness="0" Padding="4" AllowFocusOnInteraction="False">
-                    <FontIcon x:Name="MuteIcon" Glyph="&#xE767;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-                </Button>
-                <Slider
-                    x:Name="VolumeSlider"
-                    Width="80"
-                    Minimum="0" Maximum="100"
-                    Value="{Binding Volume, Mode=TwoWay}"
-                    VerticalAlignment="Center" />
-            </StackPanel>
+            <!-- Row 1: Actions -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-            <Button Grid.Column="7" Background="Transparent" BorderThickness="0" Padding="8" ToolTipService.ToolTip="音轨">
-                <Button.Flyout>
-                    <MenuFlyout x:Name="AudioFlyout" />
-                </Button.Flyout>
-                <FontIcon Glyph="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
-            <Button Grid.Column="8" Background="Transparent" BorderThickness="0" Padding="8" ToolTipService.ToolTip="字幕">
-                <Button.Flyout>
-                    <MenuFlyout x:Name="SubFlyout" />
-                </Button.Flyout>
-                <FontIcon Glyph="&#xED1E;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
+                <!-- Left: Playback Controls -->
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="PrevButton" Click="OnPrevClick" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AllowFocusOnInteraction="False" ToolTipService.ToolTip="上一集 (P)">
+                        <FontIcon Glyph="&#xE892;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+                    <Button x:Name="SkipBackwardButton" Click="OnSkipBackwardClick" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AllowFocusOnInteraction="False" ToolTipService.ToolTip="快退 (←)">
+                        <FontIcon Glyph="&#xEB9E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+                    <Button x:Name="PlayPauseButton" Click="OnPlayPauseClick" Background="{StaticResource AccentBrush}" Foreground="White" BorderThickness="0" Width="36" Height="36" CornerRadius="18" Padding="0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="播放 / 暂停 (空格)">
+                        <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="16" Margin="2,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Button>
+                    <Button x:Name="SkipForwardButton" Click="OnSkipForwardClick" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AllowFocusOnInteraction="False" ToolTipService.ToolTip="快进 (→)">
+                        <FontIcon Glyph="&#xEB9D;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+                    <Button x:Name="NextButton" Click="OnNextClick" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AllowFocusOnInteraction="False" ToolTipService.ToolTip="下一集 (N)">
+                        <FontIcon Glyph="&#xE893;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
 
-            <Button Grid.Column="9" Click="OnEnhanceClick" Background="Transparent" BorderThickness="0" Padding="8" ToolTipService.ToolTip="增强 (超分 / 插帧)">
-                <FontIcon Glyph="&#xE950;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
-            <Button Grid.Column="10" Click="OnFullscreenClick" Background="Transparent" BorderThickness="0" Padding="8" AllowFocusOnInteraction="False" ToolTipService.ToolTip="全屏 (F11)">
-                <FontIcon Glyph="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
-            <Button Grid.Column="11" Background="Transparent" BorderThickness="0" Padding="8" ToolTipService.ToolTip="播放速度">
-                <Button.Flyout>
-                    <MenuFlyout>
-                        <MenuFlyoutItem Text="0.5×" Click="OnSpeedClick" Tag="0.5" />
-                        <MenuFlyoutItem Text="1.0×" Click="OnSpeedClick" Tag="1.0" />
-                        <MenuFlyoutItem Text="1.5×" Click="OnSpeedClick" Tag="1.5" />
-                        <MenuFlyoutItem Text="2.0×" Click="OnSpeedClick" Tag="2.0" />
-                    </MenuFlyout>
-                </Button.Flyout>
-                <FontIcon Glyph="&#xE823;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
+                    <!-- Volume -->
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <Button x:Name="MuteButton" Click="OnMuteClick" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AllowFocusOnInteraction="False" ToolTipService.ToolTip="静音 / 恢复 (M)">
+                            <FontIcon x:Name="MuteIcon" Glyph="&#xE767;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </Button>
+                        <Slider
+                            x:Name="VolumeSlider"
+                            Width="84"
+                            Minimum="0" Maximum="100"
+                            Value="{Binding Volume, Mode=TwoWay}"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Center: Title preview or Spacer -->
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{Binding CurrentTitle}"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Foreground="{StaticResource TextPrimaryBrush}"
+                    TextTrimming="CharacterEllipsis"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Margin="14,0"
+                    ToolTipService.ToolTip="{Binding CurrentTitle}" />
+
+                <!-- Right: Tracks, Enhancements, Speed, Fullscreen -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <!-- Audio Tracks -->
+                    <Button Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="音轨选择">
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="AudioFlyout" />
+                        </Button.Flyout>
+                        <FontIcon Glyph="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+
+                    <!-- Subtitles -->
+                    <Button Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="字幕选择">
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="SubFlyout" />
+                        </Button.Flyout>
+                        <FontIcon Glyph="&#xED1E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+
+                    <!-- Playback Speed -->
+                    <Button Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="播放速度">
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="0.5×" Click="OnSpeedClick" Tag="0.5" />
+                                <MenuFlyoutItem Text="0.75×" Click="OnSpeedClick" Tag="0.75" />
+                                <MenuFlyoutItem Text="1.0× (正常)" Click="OnSpeedClick" Tag="1.0" />
+                                <MenuFlyoutItem Text="1.25×" Click="OnSpeedClick" Tag="1.25" />
+                                <MenuFlyoutItem Text="1.5×" Click="OnSpeedClick" Tag="1.5" />
+                                <MenuFlyoutItem Text="2.0×" Click="OnSpeedClick" Tag="2.0" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                        <FontIcon Glyph="&#xE823;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+
+                    <!-- Enhance Flyout -->
+                    <Button x:Name="EnhanceButton" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="画面增强 (超分 / 插帧)">
+                        <Button.Flyout>
+                            <Flyout Placement="Top">
+                                <StackPanel Width="280" Spacing="14" Padding="4">
+                                    <TextBlock Text="画面增强设置" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <ToggleSwitch
+                                        x:Name="FlyoutUpscaleSwitch"
+                                        Header="RTX 超分辨率 (VSR)"
+                                        OnContent="开 (AI 增强)" OffContent="关"
+                                        Toggled="OnFlyoutUpscaleToggled" />
+                                    <ToggleSwitch
+                                        x:Name="FlyoutHdrSwitch"
+                                        Header="RTX Video HDR"
+                                        OnContent="开 (SDR→HDR10)" OffContent="关"
+                                        Toggled="OnFlyoutHdrToggled" />
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="运动插帧 (mpv)" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        <ComboBox x:Name="FlyoutInterpCombo" HorizontalAlignment="Stretch" SelectionChanged="OnFlyoutInterpChanged">
+                                            <ComboBoxItem Content="关闭" Tag="0" />
+                                            <ComboBoxItem Content="标准 (60fps)" Tag="1" />
+                                            <ComboBoxItem Content="流畅 (高刷新)" Tag="2" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="硬件解码模式" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        <ComboBox x:Name="FlyoutDecodeCombo" HorizontalAlignment="Stretch" SelectionChanged="OnFlyoutDecodeChanged">
+                                            <ComboBoxItem Content="自动 (NVDEC→D3D11VA→软解)" Tag="0" />
+                                            <ComboBoxItem Content="NVDEC (NVIDIA)" Tag="1" />
+                                            <ComboBoxItem Content="D3D11VA" Tag="2" />
+                                            <ComboBoxItem Content="纯软件解码" Tag="3" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                        <FontIcon Glyph="&#xE950;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+
+                    <!-- Fullscreen -->
+                    <Button Click="OnFullscreenClick" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AllowFocusOnInteraction="False" ToolTipService.ToolTip="全屏 (F11)">
+                        <FontIcon Glyph="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </Button>
+                </StackPanel>
+            </Grid>
         </Grid>
     </Border>
 </UserControl>
+

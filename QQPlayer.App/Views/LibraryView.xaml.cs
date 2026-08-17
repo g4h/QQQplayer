@@ -19,7 +19,10 @@ public sealed partial class LibraryView : Page
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         BindViewModel();
-        ShowLibrary(MainWindow.Instance?.CurrentLibraryId ?? 0);
+        if (!string.IsNullOrEmpty(MainWindow.Instance?.CurrentJellyfinViewId))
+            ShowJellyfin(MainWindow.Instance.CurrentJellyfinViewId, MainWindow.Instance.CurrentJellyfinViewName);
+        else
+            ShowLibrary(MainWindow.Instance?.CurrentLibraryId ?? 0);
     }
 
     /// <summary>Switch the visible library without requiring a new page instance.</summary>
@@ -27,6 +30,16 @@ public sealed partial class LibraryView : Page
     {
         BindViewModel();
         _vm.ResetForLibrary(libraryId);
+        SearchBox.Text = _vm.SearchText;
+        _ = _vm.LoadCurrentDirectoryAsync();
+        RefreshChrome();
+        ApplyViewMode();
+    }
+
+    public void ShowJellyfin(string viewId, string viewName)
+    {
+        BindViewModel();
+        _vm.ResetForJellyfin(viewId, viewName);
         SearchBox.Text = _vm.SearchText;
         _ = _vm.LoadCurrentDirectoryAsync();
         RefreshChrome();
@@ -100,6 +113,10 @@ public sealed partial class LibraryView : Page
         EmptyTitle.Text = _vm.IsSearching ? "没有匹配的视频" : "此目录为空";
         LibraryScroller.Visibility = _vm.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
         DirList.Visibility = _vm.SubDirectories.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (AddFolderButton is not null)
+            AddFolderButton.Visibility = _vm.IsJellyfin ? Visibility.Collapsed : Visibility.Visible;
+        if (RescanButton is not null)
+            RescanButton.Visibility = _vm.IsJellyfin ? Visibility.Collapsed : Visibility.Visible;
         var showFiles = _vm.Items.Count > 0;
         PosterList.Visibility = showFiles && _vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
         FlatList.Visibility = showFiles && !_vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
@@ -156,6 +173,11 @@ public sealed partial class LibraryView : Page
     {
         if (sender is not MenuFlyout flyout) return;
         var path = (flyout.Target as FrameworkElement)?.Tag as string;
+        if (path is not null && path.StartsWith("jf:", StringComparison.Ordinal))
+        {
+            flyout.Items.Clear();
+            return;
+        }
         var hidden = _vm.SubDirectories.FirstOrDefault(d => d.FullPath == path)?.IsHidden == true;
         flyout.Items.Clear();
         if (hidden)

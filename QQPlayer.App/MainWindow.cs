@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using QQPlayer.App.Views;
+using QQPlayer.Core.Jellyfin;
 using QQPlayer.Core.Policies;
 using QQPlayer.Core.Services;
 using QQPlayer.Data.Entities;
@@ -24,6 +25,15 @@ public sealed partial class MainWindow : Window
     public static MainWindow? Instance { get; private set; }
 
     private bool _fullscreen;
+    private const int GWL_WNDPROC = -4;
+    private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_NCLBUTTONUP = 0x00A2;
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
+
+    private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private WndProcDelegate? _mainProc;
+    private IntPtr _mainBaseProc;
 
     public MainWindow()
     {
@@ -31,12 +41,49 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Title = "Qplayer";
 
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new SizeInt32(1280, 800));
+
+        var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+        if (System.IO.File.Exists(iconPath))
+        {
+            AppWindow.SetIcon(iconPath);
+        }
+
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.Maximize();
         }
+
+        _mainProc = MainWndProc;
+        _mainBaseProc = GetWindowLongPtr(Hwnd, GWL_WNDPROC);
+        _ = SetWindowLongPtr(Hwnd, GWL_WNDPROC, Marshal.GetFunctionPointerForDelegate(_mainProc));
+    }
+
+    private IntPtr MainWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (_fullscreen && (msg == WM_LBUTTONUP || msg == WM_NCLBUTTONUP || msg == WM_LBUTTONDOWN || msg == WM_NCLBUTTONDOWN))
+        {
+            if (GetCursorPos(out var pt) && GetWindowRect(Hwnd, out var rect))
+            {
+                if (pt.X >= rect.Right - 200 && pt.Y <= rect.Top + 70)
+                {
+                    if (msg == WM_LBUTTONUP || msg == WM_NCLBUTTONUP)
+                    {
+                        DispatcherQueue.TryEnqueue(() =>
+                        {
+                            App.Services.Resolve<PlaybackManager>().Stop();
+                            if (_fullscreen) ToggleFullscreen();
+                            NavigateToLibrary();
+                        });
+                    }
+                    return IntPtr.Zero;
+                }
+            }
+        }
+        return CallWindowProc(_mainBaseProc, hWnd, msg, wParam, lParam);
     }
 
     public IntPtr Hwnd => WindowNative.GetWindowHandle(this);
@@ -46,11 +93,11 @@ public sealed partial class MainWindow : Window
 
     /// <summary>The library currently shown in the library page.</summary>
     public int CurrentLibraryId { get; private set; }
+    public string? CurrentJellyfinViewId { get; private set; }
+    public string CurrentJellyfinViewName { get; private set; } = "Jellyfin";
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        var exeTime = System.IO.File.GetLastWriteTime(typeof(App).Assembly.Location);
-        VersionLabel.Text = "build " + exeTime.ToString("yyyyMMdd-HHmmss");
         await RefreshLibraryMenuAsync();
     }
 
@@ -81,6 +128,28 @@ public sealed partial class MainWindow : Window
             item.ContextFlyout = flyout;
             NavView.MenuItems.Add(item);
         }
+        try
+        {
+            var jellyfin = App.Services.Resolve<JellyfinClient>();
+            if (jellyfin.IsConnected)
+            {
+                var views = await jellyfin.GetViewsAsync();
+                foreach (var view in views)
+                {
+                    NavView.MenuItems.Add(new NavigationViewItem
+                    {
+                        Tag = "jf:" + view.Id,
+                        Content = view.Name,
+                        Icon = CreateJellyfinIcon()
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "Failed to list Jellyfin views");
+        }
+
         NavView.MenuItems.Add(new NavigationViewItem
         {
             Tag = "player",
@@ -108,15 +177,20 @@ public sealed partial class MainWindow : Window
         if (tag.StartsWith("lib:"))
         {
             CurrentLibraryId = int.Parse(tag["lib:".Length..]);
+            CurrentJellyfinViewId = null;
             if (ContentFrame.Content is LibraryView libraryPage)
-            {
-                // Cached page stays on screen; Loaded will not fire again.
                 libraryPage.ShowLibrary(CurrentLibraryId);
-            }
             else
-            {
                 ContentFrame.Navigate(typeof(LibraryView));
-            }
+        }
+        else if (tag.StartsWith("jf:"))
+        {
+            CurrentJellyfinViewId = tag[3..];
+            CurrentJellyfinViewName = item.Content?.ToString() ?? "Jellyfin";
+            if (ContentFrame.Content is LibraryView jfPage)
+                jfPage.ShowJellyfin(CurrentJellyfinViewId, CurrentJellyfinViewName);
+            else
+                ContentFrame.Navigate(typeof(LibraryView));
         }
         else switch (tag)
         {
@@ -222,16 +296,20 @@ public sealed partial class MainWindow : Window
         if (ContentFrame.CanGoBack)
         {
             ContentFrame.GoBack();
-            SelectLibraryNavItem(CurrentLibraryId, suppress: true);
+            SelectLibraryNavItem(suppress: true);
             return;
         }
-        SelectLibraryNavItem(CurrentLibraryId, suppress: false);
+        SelectLibraryNavItem(suppress: false);
     }
 
-    private void SelectLibraryNavItem(int libraryId, bool suppress)
+    private void SelectLibraryNavItem(bool suppress)
     {
-        var match = NavView.MenuItems.OfType<NavigationViewItem>()
-            .FirstOrDefault(i => i.Tag as string == "lib:" + libraryId)
+        NavigationViewItem? match = null;
+        if (!string.IsNullOrEmpty(CurrentJellyfinViewId))
+            match = NavView.MenuItems.OfType<NavigationViewItem>()
+                .FirstOrDefault(i => i.Tag as string == "jf:" + CurrentJellyfinViewId);
+        match ??= NavView.MenuItems.OfType<NavigationViewItem>()
+            .FirstOrDefault(i => i.Tag as string == "lib:" + CurrentLibraryId)
             ?? NavView.MenuItems.OfType<NavigationViewItem>()
                 .FirstOrDefault(i => (i.Tag as string)?.StartsWith("lib:") == true);
         if (match is null) return;
@@ -245,11 +323,29 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            var manager = App.Services.Resolve<PlaybackManager>();
+            if (item.Source == JellyfinClient.SourceName && !string.IsNullOrEmpty(item.ExternalId))
+            {
+                var jellyfin = App.Services.Resolve<JellyfinClient>();
+                var resume = await manager.GetResumePointAsync(jellyfin.Progress, item.ExternalId);
+                var media = new MediaFile
+                {
+                    Id = 0,
+                    Path = item.Path,
+                    FileName = item.FileName,
+                    Ext = item.Ext
+                };
+                App.Services.Resolve<VideoSurfaceHost>().Attach(manager.Player);
+                NavigateToPlayer();
+                await manager.StartPlaybackAsync(media, resume ?? 0, jellyfin.Progress, item.ExternalId);
+                return;
+            }
+
             var library = App.Services.Resolve<MediaLibraryService>();
-            var media = await library.GetMediaAsync(item.MediaId);
-            if (media is null) return;
-            var resume = await App.Services.Resolve<PlaybackManager>().GetResumePointAsync(media);
-            await PlayMediaAsync(media, resume ?? 0);
+            var local = await library.GetMediaAsync(item.MediaId);
+            if (local is null) return;
+            var localResume = await manager.GetResumePointAsync(local);
+            await PlayMediaAsync(local, localResume ?? 0);
         }
         catch (Exception ex)
         {
@@ -262,8 +358,8 @@ public sealed partial class MainWindow : Window
         var manager = App.Services.Resolve<PlaybackManager>();
         var videoHost = App.Services.Resolve<VideoSurfaceHost>();
         videoHost.Attach(manager.Player);
-        await manager.StartPlaybackAsync(media, startPosition);
         NavigateToPlayer();
+        await manager.StartPlaybackAsync(media, startPosition);
     }
 
     public async void PlayPath(string path)
@@ -310,13 +406,19 @@ public sealed partial class MainWindow : Window
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        e.AcceptedOperation = e.DataView.Contains(StandardDataFormats.StorageItems)
-            ? DataPackageOperation.Copy
-            : DataPackageOperation.None;
+        var hasFiles = e.DataView.Contains(StandardDataFormats.StorageItems);
+        e.AcceptedOperation = hasFiles ? DataPackageOperation.Copy : DataPackageOperation.None;
+        if (DropOverlay is not null) DropOverlay.Visibility = hasFiles ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnDragLeave(object sender, DragEventArgs e)
+    {
+        if (DropOverlay is not null) DropOverlay.Visibility = Visibility.Collapsed;
     }
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
+        if (DropOverlay is not null) DropOverlay.Visibility = Visibility.Collapsed;
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var items = await e.DataView.GetStorageItemsAsync();
         var file = items.OfType<StorageFile>().FirstOrDefault(f => MediaFilePolicy.IsSupportedFile(f.Path));
@@ -362,12 +464,16 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
             NavView.IsPaneVisible = false;
+            NavView.IsPaneToggleButtonVisible = false;
+            AppTitleBar.Visibility = Visibility.Collapsed;
             _fullscreen = true;
         }
         else
         {
             AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
             NavView.IsPaneVisible = true;
+            NavView.IsPaneToggleButtonVisible = true;
+            AppTitleBar.Visibility = Visibility.Visible;
             _fullscreen = false;
         }
         FullscreenChanged?.Invoke();
@@ -375,11 +481,51 @@ public sealed partial class MainWindow : Window
 
     public bool IsFullscreen => _fullscreen;
 
+    private static IconElement CreateJellyfinIcon()
+    {
+        // Official Jellyfin mark (Simple Icons path, 24×24).
+        const string data =
+            "M12 .002C8.826.002-1.398 18.537.16 21.666c1.56 3.129 22.14 3.094 23.682 0C25.384 18.573 15.177 0 12 0zm7.76 18.949c-1.008 2.028-14.493 2.05-15.514 0C3.224 16.9 9.92 4.755 12.003 4.755c2.081 0 8.77 12.166 7.759 14.196zM12 9.198c-1.054 0-4.446 6.15-3.93 7.189.518 1.04 7.348 1.027 7.86 0 .511-1.027-2.874-7.19-3.93-7.19z";
+        var icon = new PathIcon
+        {
+            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), data),
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 164, 220))
+        };
+        return icon;
+    }
+
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
     [DllImport("user32.dll")]
     private static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    private static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    private static IntPtr GetWindowLongPtr(IntPtr hWnd, int index) =>
+        IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, index) : GetWindowLong32(hWnd, index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    private static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    private static IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value) =>
+        IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, index, value) : new IntPtr(SetWindowLong32(hWnd, index, value.ToInt32()));
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }

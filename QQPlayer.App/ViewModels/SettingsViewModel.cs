@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
 using QQPlayer.App.Services;
+using QQPlayer.Core.Jellyfin;
 using QQPlayer.Core.Services;
 using QQPlayer.Data.Entities;
 using QQPlayer.Playback;
@@ -27,6 +28,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly MediaLibraryService _library;
     private readonly PlaybackManager _playback;
     private readonly SettingsStore _settingsStore;
+    private readonly JellyfinClient _jellyfin;
     private readonly DispatcherQueue _dispatcher;
 
     public ObservableCollection<LibraryFolderViewModel> Folders { get; } = new();
@@ -64,14 +66,41 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool showHiddenFolders;
 
+    [ObservableProperty]
+    private int skipBackwardSeconds = 10;
+
+    [ObservableProperty]
+    private int skipForwardSeconds = 10;
+
+    [ObservableProperty]
+    private string jellyfinServerUrl = string.Empty;
+
+    [ObservableProperty]
+    private string jellyfinUserName = string.Empty;
+
+    [ObservableProperty]
+    private string jellyfinPassword = string.Empty;
+
+    [ObservableProperty]
+    private bool jellyfinIgnoreCert = true;
+
+    [ObservableProperty]
+    private bool jellyfinBusy;
+
+    [ObservableProperty]
+    private string jellyfinStatus = string.Empty;
+
     public event Action? AddFolderRequested;
 
+    public bool JellyfinConnected => _jellyfin.IsConnected;
+
     public SettingsViewModel(MediaLibraryService library, PlaybackManager playback,
-        SettingsStore settingsStore, DispatcherQueue dispatcher)
+        SettingsStore settingsStore, JellyfinClient jellyfin, DispatcherQueue dispatcher)
     {
         _library = library;
         _playback = playback;
         _settingsStore = settingsStore;
+        _jellyfin = jellyfin;
         _dispatcher = dispatcher;
 
         var settings = settingsStore.Load();
@@ -87,6 +116,14 @@ public partial class SettingsViewModel : ObservableObject
         HdrEnabled = settings.HdrEnabled;
         InterpolationLevel = settings.InterpolationLevel;
         ShowHiddenFolders = settings.ShowHiddenFolders;
+        SkipBackwardSeconds = settings.SkipBackwardSeconds > 0 ? settings.SkipBackwardSeconds : 10;
+        SkipForwardSeconds = settings.SkipForwardSeconds > 0 ? settings.SkipForwardSeconds : 10;
+        JellyfinServerUrl = settings.JellyfinServerUrl;
+        JellyfinUserName = settings.JellyfinUserName;
+        JellyfinIgnoreCert = settings.JellyfinIgnoreCertificateErrors;
+        JellyfinStatus = _jellyfin.IsConnected
+            ? $"已连接：{_jellyfin.UserName} @ {_jellyfin.ServerUrl}"
+            : "未连接";
 
         _playback.Pipeline.DecodeMode = ToHwDecMode(DecodeModeIndex);
         _playback.Pipeline.UpscaleEnabled = UpscaleEnabled;
@@ -184,7 +221,15 @@ public partial class SettingsViewModel : ObservableObject
         settings.HdrEnabled = HdrEnabled;
         settings.InterpolationLevel = InterpolationLevel;
         settings.ShowHiddenFolders = ShowHiddenFolders;
+        settings.SkipBackwardSeconds = SkipBackwardSeconds > 0 ? SkipBackwardSeconds : 10;
+        settings.SkipForwardSeconds = SkipForwardSeconds > 0 ? SkipForwardSeconds : 10;
         _settingsStore.Save(settings);
+
+        try
+        {
+            App.Services.Resolve<PlayerViewModel>()?.RefreshSkipSettings();
+        }
+        catch { }
 
         _playback.Pipeline.DecodeMode = ToHwDecMode(DecodeModeIndex);
         _playback.Pipeline.UpscaleEnabled = UpscaleEnabled;
@@ -192,6 +237,39 @@ public partial class SettingsViewModel : ObservableObject
         _playback.Pipeline.ApplyUpscale();
         _playback.Pipeline.Interpolation = (InterpolationLevel)InterpolationLevel;
         _playback.Pipeline.ApplyInterpolation();
+    }
+
+    public async Task<string?> ConnectJellyfinAsync()
+    {
+        JellyfinBusy = true;
+        try
+        {
+            var err = await _jellyfin.ConnectAsync(JellyfinServerUrl, JellyfinUserName, JellyfinPassword, JellyfinIgnoreCert);
+            if (err is null)
+            {
+                JellyfinPassword = string.Empty;
+                JellyfinStatus = $"已连接：{_jellyfin.UserName} @ {_jellyfin.ServerUrl}";
+                if (MainWindow.Instance is { } win)
+                    await win.RefreshLibraryMenuAsync();
+            }
+            else
+            {
+                JellyfinStatus = err;
+            }
+            return err;
+        }
+        finally
+        {
+            JellyfinBusy = false;
+        }
+    }
+
+    public async Task DisconnectJellyfinAsync()
+    {
+        _jellyfin.Disconnect();
+        JellyfinStatus = "未连接";
+        if (MainWindow.Instance is { } win)
+            await win.RefreshLibraryMenuAsync();
     }
 
     public async Task UnhideFolderAsync(HiddenFolderViewModel folder)

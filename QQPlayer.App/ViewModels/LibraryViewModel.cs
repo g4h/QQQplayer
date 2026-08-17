@@ -14,6 +14,11 @@ public partial class LibraryItemViewModel : ObservableObject
     public string FileName { get; }
     public string Title { get; }
     public string Ext { get; }
+    public string Source { get; }
+    public string? ExternalId { get; }
+    public string PlayKey => Source == "jellyfin" && !string.IsNullOrEmpty(ExternalId)
+        ? "jf:" + ExternalId
+        : "local:" + MediaId;
     public double? Duration { get; }
     public string DurationText { get; }
 
@@ -36,6 +41,8 @@ public partial class LibraryItemViewModel : ObservableObject
         FileName = item.FileName;
         Title = item.Title;
         Ext = item.Ext;
+        Source = item.Source;
+        ExternalId = item.ExternalId;
         Duration = item.Duration;
         DurationText = item.DurationText;
         thumbnailPath = item.ThumbnailPath;
@@ -43,18 +50,87 @@ public partial class LibraryItemViewModel : ObservableObject
         completed = item.Completed;
     }
 
+    public double CompletedOpacity => Completed ? 1 : 0;
+    public double UnwatchedOpacity => Completed ? 0 : 1;
+
+    public string QualityTag
+    {
+        get
+        {
+            var text = (FileName + " " + Path).ToUpperInvariant();
+            if (text.Contains("4K") || text.Contains("2160P") || text.Contains("UHD")) return "4K UHD";
+            if (text.Contains("1080P") || text.Contains("FHD")) return "1080P";
+            if (text.Contains("720P") || text.Contains("HD")) return "720P";
+            return string.Empty;
+        }
+    }
+
+    public Microsoft.UI.Xaml.Visibility QualityVisibility => string.IsNullOrEmpty(QualityTag)
+        ? Microsoft.UI.Xaml.Visibility.Collapsed
+        : Microsoft.UI.Xaml.Visibility.Visible;
+
+    public string HdrTag
+    {
+        get
+        {
+            var text = (FileName + " " + Path).ToUpperInvariant();
+            if (text.Contains("DV") || text.Contains("DOVI") || text.Contains("DOLBY VISION")) return "DV";
+            if (text.Contains("HDR10+") || text.Contains("HDR10PLUS")) return "HDR10+";
+            if (text.Contains("HDR") || text.Contains("HDR10")) return "HDR";
+            return string.Empty;
+        }
+    }
+
+    public string CodecTag
+    {
+        get
+        {
+            var text = (FileName + " " + Path).ToUpperInvariant();
+            if (text.Contains("AV1")) return "AV1";
+            if (text.Contains("HEVC") || text.Contains("H265") || text.Contains("X265") || text.Contains("H.265")) return "HEVC";
+            if (text.Contains("H264") || text.Contains("X264") || text.Contains("AVC") || text.Contains("H.264")) return "AVC";
+            return string.Empty;
+        }
+    }
+
+    public string RemainingText
+    {
+        get
+        {
+            if (Duration > 0 && ProgressFraction > 0.01 && ProgressFraction < 0.95)
+            {
+                var remainingSecs = (1.0 - ProgressFraction) * Duration.Value;
+                var t = TimeSpan.FromSeconds(remainingSecs);
+                return t.TotalHours >= 1 ? $"剩 {(int)t.TotalHours}h{t.Minutes:00}m" : $"剩 {t.Minutes}m";
+            }
+            return string.Empty;
+        }
+    }
+
+    public Microsoft.UI.Xaml.Visibility RemainingVisibility => string.IsNullOrEmpty(RemainingText)
+        ? Microsoft.UI.Xaml.Visibility.Collapsed
+        : Microsoft.UI.Xaml.Visibility.Visible;
+
     public void UpdateFrom(LibraryItem item)
     {
         ThumbnailPath = item.ThumbnailPath;
         ProgressFraction = item.ProgressFraction;
         Completed = item.Completed;
     }
+
+    partial void OnCompletedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CompletedOpacity));
+        OnPropertyChanged(nameof(UnwatchedOpacity));
+    }
 }
 
 /// <summary>A browsable directory: full path + display name (last segment).</summary>
-public sealed record DirectoryEntry(string FullPath, string Name, bool IsHidden = false)
+public sealed record DirectoryEntry(string FullPath, string Name, bool IsHidden = false, bool IsPlayed = false, int ItemCount = 0)
 {
     public double TileOpacity => IsHidden ? 0.45 : 1;
+    public double PlayedOpacity => IsPlayed ? 1 : 0;
+    public string CountText => ItemCount > 0 ? $"{ItemCount} 个视频" : "文件夹";
 }
 
 /// <summary>Clickable breadcrumb segment. Empty Path = library root.</summary>
@@ -66,9 +142,10 @@ public partial class LibraryViewModel : ObservableObject
     private readonly MediaLibraryService _library;
     private readonly PlaybackManager _playback;
     private readonly SettingsStore _settingsStore;
+    private readonly QQPlayer.Core.Jellyfin.JellyfinClient _jellyfin;
     private readonly DispatcherQueue _dispatcher;
     private CancellationTokenSource? _searchCts;
-    private int _playingMediaId;
+    private string _playingKey = string.Empty;
 
     public ObservableCollection<LibraryItemViewModel> Items { get; } = new();
     public ObservableCollection<LibraryItemViewModel> ContinueWatching { get; } = new();
@@ -80,6 +157,12 @@ public partial class LibraryViewModel : ObservableObject
 
     /// <summary>The library whose folders/files are being browsed.</summary>
     public int CurrentLibraryId { get; set; }
+
+    /// <summary>Non-empty when browsing a Jellyfin view (item id of the view or folder).</summary>
+    public string? JellyfinRootId { get; private set; }
+    public string? JellyfinParentId { get; private set; }
+    public string JellyfinRootName { get; private set; } = "Jellyfin";
+    public bool IsJellyfin => !string.IsNullOrEmpty(JellyfinRootId);
 
     [ObservableProperty]
     private string breadcrumb = "媒体库";
@@ -108,34 +191,72 @@ public partial class LibraryViewModel : ObservableObject
     [ObservableProperty]
     private bool showContinueWatching;
 
+    public string StatsSummary
+    {
+        get
+        {
+            var total = Items.Count;
+            var unwatched = Items.Count(i => !i.Completed);
+            if (total == 0) return SubDirectories.Count > 0 ? $"{SubDirectories.Count} 个文件夹" : string.Empty;
+            return $"{total} 部视频 · {unwatched} 部未看";
+        }
+    }
+
     public event Action<LibraryItemViewModel>? PlayRequested;
     public event Action? AddFolderRequested;
     public event Action? OpenFileRequested;
     public event Action? ContentUpdated;
 
-    public LibraryViewModel(MediaLibraryService library, PlaybackManager playback, SettingsStore settingsStore, DispatcherQueue dispatcher)
+    public LibraryViewModel(MediaLibraryService library, PlaybackManager playback, SettingsStore settingsStore,
+        QQPlayer.Core.Jellyfin.JellyfinClient jellyfin, DispatcherQueue dispatcher)
     {
         _library = library;
         _playback = playback;
         _settingsStore = settingsStore;
+        _jellyfin = jellyfin;
         _dispatcher = dispatcher;
 
         _library.LibraryChanged += (_, _) => _dispatcher.TryEnqueue(() =>
         {
-            if (CurrentLibraryId != 0) _ = LoadCurrentDirectoryAsync();
+            if (!IsJellyfin && CurrentLibraryId != 0) _ = LoadCurrentDirectoryAsync();
         });
         _library.ScanProgress += (done, total, current) => _dispatcher.TryEnqueue(() =>
             ScanStatus = string.IsNullOrEmpty(current) ? string.Empty : $"正在扫描… {done}/{total}");
 
-        _playback.MediaLoaded += (media, _) => _dispatcher.TryEnqueue(() => SetPlaying(media.Id));
-        _playback.PlaybackEnded += (_, _) => _dispatcher.TryEnqueue(() => SetPlaying(0));
+        _playback.MediaLoaded += (media, start) => _dispatcher.TryEnqueue(() =>
+        {
+            var key = _playback.CurrentProgressKey;
+            if (media.Id > 0) SetPlaying(media.Id.ToString());
+            else if (!string.IsNullOrEmpty(key)) SetPlaying("jf:" + key);
+            else SetPlaying(string.Empty);
+        });
+        _playback.PlaybackEnded += (_, _) => _dispatcher.TryEnqueue(() =>
+        {
+            SetPlaying(string.Empty);
+            if (IsJellyfin) _ = LoadCurrentDirectoryAsync();
+        });
     }
 
     public void ResetForLibrary(int libraryId)
     {
-        if (CurrentLibraryId != libraryId)
+        if (CurrentLibraryId != libraryId || IsJellyfin)
         {
             CurrentLibraryId = libraryId;
+            JellyfinRootId = null;
+            JellyfinParentId = null;
+            CurrentDirectory = string.Empty;
+            SearchText = string.Empty;
+        }
+    }
+
+    public void ResetForJellyfin(string viewId, string viewName)
+    {
+        if (JellyfinRootId != viewId)
+        {
+            JellyfinRootId = viewId;
+            JellyfinParentId = viewId;
+            JellyfinRootName = viewName;
+            CurrentLibraryId = 0;
             CurrentDirectory = string.Empty;
             SearchText = string.Empty;
         }
@@ -168,6 +289,12 @@ public partial class LibraryViewModel : ObservableObject
             return;
         }
 
+        if (IsJellyfin)
+        {
+            await LoadJellyfinAsync();
+            return;
+        }
+
         var version = ++_loadVersion;
         var dir = CurrentDirectory;
         var libId = CurrentLibraryId;
@@ -181,7 +308,7 @@ public partial class LibraryViewModel : ObservableObject
             hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
         var showHidden = _settingsStore.Load().ShowHiddenFolders;
-        List<(string Path, bool Hidden)> subDirs;
+        List<(string Path, bool Hidden, bool Played)> subDirs;
         List<LibraryItem> items;
         List<LibraryItem> continueWatching = new();
 
@@ -191,7 +318,7 @@ public partial class LibraryViewModel : ObservableObject
         {
             var folders = await _library.GetFoldersAsync(libId);
             subDirs = folders.Where(f => f.IsActive)
-                .Select(f => (f.Path, Hidden: MediaLibraryService.IsHiddenPath(f.Path, hidden)))
+                .Select(f => (f.Path, Hidden: MediaLibraryService.IsHiddenPath(f.Path, hidden), Played: false))
                 .Where(x => showHidden || !x.Hidden)
                 .ToList();
             items = new List<LibraryItem>();
@@ -204,7 +331,7 @@ public partial class LibraryViewModel : ObservableObject
         else
         {
             subDirs = SafeEnumerateDirectories(dir)
-                .Select(p => (Path: p, Hidden: MediaLibraryService.IsHiddenPath(p, hidden)))
+                .Select(p => (Path: p, Hidden: MediaLibraryService.IsHiddenPath(p, hidden), Played: false))
                 .Where(x => showHidden || !x.Hidden)
                 .ToList();
             items = (await _library.GetLibraryItemsInDirectoryAsync(dir, libId))
@@ -232,15 +359,115 @@ public partial class LibraryViewModel : ObservableObject
         });
     }
 
+    private async Task LoadJellyfinAsync()
+    {
+        var version = ++_loadVersion;
+        var parent = JellyfinParentId ?? JellyfinRootId ?? string.Empty;
+        List<(string Path, bool Hidden, bool Played)> subDirs = new();
+        List<LibraryItem> items = new();
+        List<LibraryItem> continueWatching = new();
+        var crumbs = new List<BreadcrumbSegment> { new(JellyfinRootName, JellyfinRootId ?? string.Empty) };
+        var canGoUp = !string.Equals(parent, JellyfinRootId, StringComparison.OrdinalIgnoreCase);
+
+        if (!_jellyfin.IsConnected)
+        {
+            ApplyOnUi(() =>
+            {
+                if (version != _loadVersion) return;
+                ApplyDirectories(subDirs);
+                ApplyItems(Items, items);
+                ApplyItems(ContinueWatching, continueWatching);
+                ShowContinueWatching = false;
+                ApplyBreadcrumbs(crumbs);
+                Breadcrumb = JellyfinRootName + "（未连接）";
+                CanGoUp = false;
+                IsEmpty = true;
+                ContentUpdated?.Invoke();
+            });
+            return;
+        }
+
+        try
+        {
+            var children = await _jellyfin.GetChildrenAsync(parent);
+            foreach (var child in children)
+            {
+                var folderish = child.IsFolder || child.Type is "Series" or "Season" or "BoxSet" or "Folder"
+                    or "CollectionFolder" or "Playlist" or "ManualPlaylistsFolder";
+                if (folderish)
+                    subDirs.Add(("jf:" + child.Id + "|" + child.Name, false, child.UserData?.IsFolderWatched ?? false));
+                else
+                    items.Add(ToJellyfinLibraryItem(child));
+            }
+
+            if (string.Equals(parent, JellyfinRootId, StringComparison.OrdinalIgnoreCase))
+            {
+                var resume = await _jellyfin.GetResumeAsync(JellyfinRootId);
+                continueWatching = resume.Select(ToJellyfinLibraryItem).ToList();
+            }
+        }
+        catch
+        {
+        }
+
+        ApplyOnUi(() =>
+        {
+            if (version != _loadVersion) return;
+            IsSearching = false;
+            ApplyDirectories(subDirs);
+            ApplyItems(Items, items);
+            ApplyItems(ContinueWatching, continueWatching);
+            ShowContinueWatching = continueWatching.Count > 0;
+            ApplyBreadcrumbs(crumbs);
+            Breadcrumb = JellyfinRootName;
+            CanGoUp = canGoUp;
+            IsEmpty = Items.Count == 0 && SubDirectories.Count == 0 && !ShowContinueWatching;
+            ApplyPlayingBadge();
+            ContentUpdated?.Invoke();
+        });
+    }
+
+    private LibraryItem ToJellyfinLibraryItem(QQPlayer.Core.Jellyfin.JellyfinItem child)
+    {
+        var dur = child.DurationSeconds;
+        var played = child.UserData?.IsItemWatched ?? false;
+        var pos = (child.UserData?.PlaybackPositionTicks ?? 0) / 10_000_000.0;
+        var fraction = played
+            ? 1
+            : child.UserData?.PlayedPercentage is { } pct
+                ? Math.Clamp(pct / 100.0, 0, 1)
+                : QQPlayer.Core.Policies.ResumePolicy.GetProgressFraction(pos, dur ?? 0);
+        return new LibraryItem(
+            0, _jellyfin.GetStreamUrl(child.Id), child.Name, child.Name, ".jellyfin",
+            dur, null, null, fraction, played,
+            _jellyfin.GetImageUrl(child.Id),
+            QQPlayer.Core.Jellyfin.JellyfinClient.SourceName, child.Id);
+    }
+
     private async Task SearchAsync(string query)
     {
         var version = ++_loadVersion;
-        var libId = CurrentLibraryId;
-        var hidden = await _library.GetHiddenPathsAsync(libId);
-        var showHidden = _settingsStore.Load().ShowHiddenFolders;
-        var items = (await _library.SearchAsync(libId, query))
-            .Where(i => showHidden || !MediaLibraryService.IsHiddenPath(i.Path, hidden))
-            .ToList();
+        List<LibraryItem> items;
+        if (IsJellyfin && _jellyfin.IsConnected)
+        {
+            try
+            {
+                items = (await _jellyfin.SearchAsync(query, JellyfinRootId))
+                    .Where(i => i.IsPlayable)
+                    .Select(ToJellyfinLibraryItem)
+                    .ToList();
+            }
+            catch { items = new List<LibraryItem>(); }
+        }
+        else
+        {
+            var libId = CurrentLibraryId;
+            var hidden = await _library.GetHiddenPathsAsync(libId);
+            var showHidden = _settingsStore.Load().ShowHiddenFolders;
+            items = (await _library.SearchAsync(libId, query))
+                .Where(i => showHidden || !MediaLibraryService.IsHiddenPath(i.Path, hidden))
+                .ToList();
+        }
         ApplyOnUi(() =>
         {
             if (version != _loadVersion) return;
@@ -286,6 +513,16 @@ public partial class LibraryViewModel : ObservableObject
 
     public async Task NavigateToAsync(string directory)
     {
+        if (directory.StartsWith("jf:", StringComparison.Ordinal))
+        {
+            var rest = directory[3..];
+            var bar = rest.IndexOf('|');
+            JellyfinParentId = bar >= 0 ? rest[..bar] : rest;
+            CurrentDirectory = directory;
+            SearchText = string.Empty;
+            await LoadCurrentDirectoryAsync();
+            return;
+        }
         CurrentDirectory = directory;
         SearchText = string.Empty;
         await LoadCurrentDirectoryAsync();
@@ -293,6 +530,14 @@ public partial class LibraryViewModel : ObservableObject
 
     public async Task NavigateUpAsync()
     {
+        if (IsJellyfin)
+        {
+            JellyfinParentId = JellyfinRootId;
+            CurrentDirectory = string.Empty;
+            SearchText = string.Empty;
+            await LoadCurrentDirectoryAsync();
+            return;
+        }
         if (string.IsNullOrEmpty(CurrentDirectory)) return;
         var rootFolders = (await _library.GetFoldersAsync(CurrentLibraryId)).Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (rootFolders.Contains(CurrentDirectory))
@@ -349,35 +594,47 @@ public partial class LibraryViewModel : ObservableObject
     [RelayCommand]
     private void OpenFile() => RequestOpenFile();
 
-    private void SetPlaying(int mediaId)
+    private void SetPlaying(string key)
     {
-        _playingMediaId = mediaId;
+        _playingKey = key;
         ApplyPlayingBadge();
     }
 
     private void ApplyPlayingBadge()
     {
-        foreach (var item in Items) item.IsPlaying = item.MediaId == _playingMediaId && _playingMediaId != 0;
-        foreach (var item in ContinueWatching) item.IsPlaying = item.MediaId == _playingMediaId && _playingMediaId != 0;
+        foreach (var item in Items) item.IsPlaying = item.PlayKey == _playingKey;
+        foreach (var item in ContinueWatching) item.IsPlaying = item.PlayKey == _playingKey;
     }
+
+    private static string ItemKey(LibraryItem item) =>
+        item.Source == "jellyfin" && !string.IsNullOrEmpty(item.ExternalId)
+            ? "jf:" + item.ExternalId
+            : "local:" + item.MediaId;
 
     private void ApplyItems(ObservableCollection<LibraryItemViewModel> target, List<LibraryItem> items)
     {
-        var incoming = items.ToDictionary(i => i.MediaId);
-        for (var i = target.Count - 1; i >= 0; i--)
-            if (!incoming.ContainsKey(target[i].MediaId)) target.RemoveAt(i);
-        foreach (var vm in target)
-            if (incoming.TryGetValue(vm.MediaId, out var fresh)) vm.UpdateFrom(fresh);
-        var existing = target.Select(x => x.MediaId).ToHashSet();
+        var incoming = new Dictionary<string, LibraryItem>(StringComparer.Ordinal);
         foreach (var item in items)
-            if (!existing.Contains(item.MediaId)) target.Add(new LibraryItemViewModel(item));
+            incoming[ItemKey(item)] = item;
+        for (var i = target.Count - 1; i >= 0; i--)
+            if (!incoming.ContainsKey(target[i].PlayKey)) target.RemoveAt(i);
+        foreach (var vm in target)
+            if (incoming.TryGetValue(vm.PlayKey, out var fresh)) vm.UpdateFrom(fresh);
+        var existing = target.Select(x => x.PlayKey).ToHashSet(StringComparer.Ordinal);
+        foreach (var item in items)
+            if (!existing.Contains(ItemKey(item))) target.Add(new LibraryItemViewModel(item));
     }
 
-    private void ApplyDirectories(List<(string Path, bool Hidden)> subDirs)
+    private void ApplyDirectories(List<(string Path, bool Hidden, bool Played)> subDirs)
     {
         SubDirectories.Clear();
         foreach (var d in subDirs)
-            SubDirectories.Add(new DirectoryEntry(d.Path, System.IO.Path.GetFileName(d.Path.TrimEnd('\\', '/')), d.Hidden));
+        {
+            var name = d.Path.StartsWith("jf:", StringComparison.Ordinal) && d.Path.Contains('|')
+                ? d.Path[(d.Path.IndexOf('|') + 1)..]
+                : System.IO.Path.GetFileName(d.Path.TrimEnd('\\', '/'));
+            SubDirectories.Add(new DirectoryEntry(d.Path, name, d.Hidden, d.Played));
+        }
     }
 
     public async Task HideDirectoryAsync(string path)

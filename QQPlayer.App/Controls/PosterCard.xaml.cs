@@ -1,8 +1,11 @@
+using System.Diagnostics;
+using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using QQPlayer.App.ViewModels;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace QQPlayer.App.Controls;
 
@@ -55,9 +58,24 @@ public sealed partial class PosterCard : UserControl
     private void RefreshBadges()
     {
         if (Item is null) return;
-        Progress.Visibility = Item.ProgressFraction > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WatchedBadge.Visibility = Item.Completed ? Visibility.Visible : Visibility.Collapsed;
+        Progress.Visibility = !Item.Completed && Item.ProgressFraction > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         Progress.Value = Item.ProgressFraction;
         PlayingBadge.Visibility = Item.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
+
+        var q = Item.QualityTag;
+        QualityBadge.Visibility = string.IsNullOrEmpty(q) ? Visibility.Collapsed : Visibility.Visible;
+        QualityText.Text = q;
+
+        var hdr = Item.HdrTag;
+        HdrBadge.Visibility = string.IsNullOrEmpty(hdr) ? Visibility.Collapsed : Visibility.Visible;
+        HdrText.Text = hdr;
+
+        var codec = Item.CodecTag;
+        CodecBadge.Visibility = string.IsNullOrEmpty(codec) ? Visibility.Collapsed : Visibility.Visible;
+        CodecText.Text = codec;
     }
 
     private void RefreshThumbnail()
@@ -69,7 +87,7 @@ public sealed partial class PosterCard : UserControl
             {
                 var bmp = new BitmapImage
                 {
-                    DecodePixelWidth = 400,
+                    DecodePixelWidth = 500,
                     CreateOptions = BitmapCreateOptions.IgnoreImageCache
                 };
                 bmp.ImageFailed += (_, _) => ShowPlaceholder();
@@ -97,13 +115,64 @@ public sealed partial class PosterCard : UserControl
         ThumbnailImage.Visibility = Visibility.Collapsed;
         Placeholder.Visibility = Visibility.Visible;
     }
+
     private void OnPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        CardBorder.Background = (Brush)Application.Current.Resources["CardHoverBrush"];
+        if (Application.Current.Resources.TryGetValue("CardHoverBrush", out var hover))
+            CardBorder.Background = (Brush)hover;
+        if (Application.Current.Resources.TryGetValue("AccentBrush", out var accent))
+            CardBorder.BorderBrush = (Brush)accent;
+        HoverOverlay.Visibility = Visibility.Visible;
     }
 
     private void OnPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        CardBorder.Background = (Brush)Application.Current.Resources["CardBackgroundBrush"];
+        if (Application.Current.Resources.TryGetValue("CardBackgroundBrush", out var bg))
+            CardBorder.Background = (Brush)bg;
+        if (Application.Current.Resources.TryGetValue("CardBorderBrush", out var border))
+            CardBorder.BorderBrush = (Brush)border;
+        HoverOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnPlayClick(object sender, RoutedEventArgs e)
+    {
+        if (Item is not null) MainWindow.Instance?.PlayItem(Item);
+    }
+
+    private void OnPlayFromStartClick(object sender, RoutedEventArgs e)
+    {
+        if (Item is not null) MainWindow.Instance?.PlayPath(Item.Path);
+    }
+
+    private void OnToggleWatchedClick(object sender, RoutedEventArgs e)
+    {
+        if (Item is null) return;
+        Item.Completed = !Item.Completed;
+    }
+
+    private void OnOpenInExplorerClick(object sender, RoutedEventArgs e)
+    {
+        if (Item is null || string.IsNullOrEmpty(Item.Path)) return;
+        try
+        {
+            if (File.Exists(Item.Path))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Item.Path}\"") { UseShellExecute = true });
+            }
+        }
+        catch { }
+    }
+
+    private void OnCopyPathClick(object sender, RoutedEventArgs e)
+    {
+        if (Item is null || string.IsNullOrEmpty(Item.Path)) return;
+        try
+        {
+            var dp = new DataPackage();
+            dp.SetText(Item.Path);
+            Clipboard.SetContent(dp);
+        }
+        catch { }
     }
 }
+

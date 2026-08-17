@@ -12,7 +12,9 @@ public sealed record LibraryItem(
     int? Height,
     double ProgressFraction,
     bool Completed,
-    string? ThumbnailPath)
+    string? ThumbnailPath,
+    string Source = "local",
+    string? ExternalId = null)
 {
     /// <summary>Formatted duration "1:23:45".</summary>
     public string DurationText

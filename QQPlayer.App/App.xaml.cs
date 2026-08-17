@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using QQPlayer.App.Views;
+using QQPlayer.Core.Jellyfin;
 using QQPlayer.Core.Services;
 using QQPlayer.Data;
 using QQPlayer.Playback;
@@ -105,9 +106,11 @@ public partial class App : Application
         var probe = new MpvMediaProbe(Logger);
         var extractor = new MpvThumbnailExtractor(Logger);
         var library = new MediaLibraryService(dbFactory, thumbnails, probe, extractor, Logger);
+        var jellyfin = new JellyfinClient(settingsStore, Logger);
         Services = new ServiceLocator();
         Services.Register(() => probe);
         Services.Register(() => extractor);
+        Services.Register(() => jellyfin);
         // Restore watchers only — a full rescan is explicit (toolbar button).
         _ = RestoreLibraryAsync(library);
 
@@ -119,9 +122,9 @@ public partial class App : Application
         Services.Register(() => library);
         Services.Register(() => playbackManager);
         var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, dispatcherQueue));
+        Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new PlayerViewModel(playbackManager, library, dispatcherQueue, settingsStore));
-        Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, dispatcherQueue));
+        Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new VideoSurfaceHost());
 
         // ---- Window ----
@@ -178,6 +181,7 @@ public partial class App : Application
         try { Services.Resolve<MediaLibraryService>().Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Library dispose failed"); }
 
+        try { Services.Resolve<JellyfinClient>().Dispose(); } catch { }
         try { Services.Resolve<MpvMediaProbe>().Dispose(); } catch { }
         try { Services.Resolve<MpvThumbnailExtractor>().Dispose(); } catch { }
         try { Services.Resolve<VideoSurfaceHost>().Dispose(); } catch { }

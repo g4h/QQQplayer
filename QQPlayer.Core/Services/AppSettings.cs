@@ -25,6 +25,19 @@ public sealed class AppSettings
     /// <summary>When true, hidden directories still appear in the library (dimmed).</summary>
     public bool ShowHiddenFolders { get; set; }
 
+    /// <summary>Skip backward step in seconds (default: 10s).</summary>
+    public int SkipBackwardSeconds { get; set; } = 10;
+
+    /// <summary>Skip forward step in seconds (default: 10s).</summary>
+    public int SkipForwardSeconds { get; set; } = 10;
+
+    public string JellyfinServerUrl { get; set; } = string.Empty;
+    public string JellyfinUserName { get; set; } = string.Empty;
+    public string JellyfinAccessToken { get; set; } = string.Empty;
+    public string JellyfinUserId { get; set; } = string.Empty;
+    public string JellyfinDeviceId { get; set; } = string.Empty;
+    public bool JellyfinIgnoreCertificateErrors { get; set; } = true;
+
     /// <summary>Library folders shown in settings. Path → recursive.</summary>
     public List<FolderSetting> LibraryFolders { get; set; } = new();
 

@@ -10,12 +10,23 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Accent: modern violet-blue -->
-            <Color x:Key="AccentColor">#FF6B5CE6</Color>
-            <SolidColorBrush x:Key="AccentBrush" Color="#FF6B5CE6" />
-            <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1F1F1F" />
-            <SolidColorBrush x:Key="CardHoverBrush" Color="#2B2B2B" />
+            <!-- Modern Indigo Accent & Surface Brushes -->
+            <Color x:Key="AccentColor">#FF6366F1</Color>
+            <SolidColorBrush x:Key="AccentBrush" Color="#FF6366F1" />
+            <SolidColorBrush x:Key="AccentHoverBrush" Color="#FF4F46E5" />
+            <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1E2024" />
+            <SolidColorBrush x:Key="CardHoverBrush" Color="#2A2D35" />
+            <SolidColorBrush x:Key="CardBorderBrush" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="OverlayBackgroundBrush" Color="#D916181D" />
             <SolidColorBrush x:Key="VideoBackgroundBrush" Color="#FF000000" />
+            <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextSecondaryBrush" Color="#99FFFFFF" />
+            <SolidColorBrush x:Key="TextTertiaryBrush" Color="#55FFFFFF" />
+
+            <CornerRadius x:Key="DefaultCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="CardCornerRadius">10</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+            <CornerRadius x:Key="PillCornerRadius">20</CornerRadius>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
