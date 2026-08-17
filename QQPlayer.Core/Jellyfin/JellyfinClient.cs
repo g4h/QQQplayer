@@ -229,12 +229,20 @@ public sealed class JellyfinClient : IDisposable
     private void ApplyAuthHeader(HttpRequestMessage req, string? token)
     {
         var sb = new StringBuilder();
-        sb.Append("MediaBrowser Client=\"Qplayer\", Device=\"Windows\", DeviceId=\"").Append(DeviceId)
-            .Append("\", Version=\"0.1.0\"");
+        sb.Append("MediaBrowser Client=\"QQPlayer\", Device=\"Windows\", DeviceId=\"").Append(DeviceId)
+            .Append("\", Version=\"2.0.0\"");
+        if (!string.IsNullOrEmpty(UserId))
+            sb.Append(", UserId=\"").Append(UserId).Append('"');
         if (!string.IsNullOrEmpty(token))
             sb.Append(", Token=\"").Append(token).Append('"');
-        req.Headers.TryAddWithoutValidation("Authorization", sb.ToString());
-        req.Headers.TryAddWithoutValidation("X-Emby-Authorization", sb.ToString());
+        var authVal = sb.ToString();
+        req.Headers.TryAddWithoutValidation("Authorization", authVal);
+        req.Headers.TryAddWithoutValidation("X-Emby-Authorization", authVal);
+        if (!string.IsNullOrEmpty(token))
+        {
+            req.Headers.TryAddWithoutValidation("X-Emby-Token", token);
+            req.Headers.TryAddWithoutValidation("X-MediaBrowser-Token", token);
+        }
     }
 
     private static string NormalizeUrl(string url)

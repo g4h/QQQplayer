@@ -11,6 +11,7 @@ namespace QQPlayer.App.ViewModels;
 /// <summary>Player page state + commands, bound to the floating control bar.</summary>
 public partial class PlayerViewModel : ObservableObject
 {
+    private readonly FlashPlaybackEngine _flashEngine;
     private readonly PlaybackManager _manager;
     private readonly MediaLibraryService _library;
     private readonly DispatcherQueue _dispatcher;
@@ -38,6 +39,9 @@ public partial class PlayerViewModel : ObservableObject
 
     [ObservableProperty]
     private double speed = 1.0;
+
+    [ObservableProperty]
+    private bool isFlashActive;
 
     [ObservableProperty]
     private bool isEnhancePanelOpen;
@@ -94,9 +98,10 @@ public partial class PlayerViewModel : ObservableObject
     public ObservableCollection<MediaTrack> AudioTracks { get; } = new();
     public ObservableCollection<MediaTrack> SubtitleTracks { get; } = new();
 
-    public PlayerViewModel(PlaybackManager manager, MediaLibraryService library, DispatcherQueue dispatcher, SettingsStore settingsStore)
+    public PlayerViewModel(PlaybackManager manager, FlashPlaybackEngine flashEngine, MediaLibraryService library, DispatcherQueue dispatcher, SettingsStore settingsStore)
     {
         _manager = manager;
+        _flashEngine = flashEngine;
         _library = library;
         _dispatcher = dispatcher;
         _settingsStore = settingsStore;
@@ -120,20 +125,22 @@ public partial class PlayerViewModel : ObservableObject
             _ => 3
         };
 
+        // MPV Player events
         _manager.PositionChanged += p => _dispatcher.TryEnqueue(() =>
         {
-            if (IsScrubbing) return;
+            if (IsFlashActive || IsScrubbing) return;
             var now = DateTime.UtcNow;
             if ((now - _lastPositionUpdate).TotalMilliseconds < 200) return;
             _lastPositionUpdate = now;
             Position = p;
         });
-        _manager.DurationChanged += d => _dispatcher.TryEnqueue(() => Duration = d);
-        _manager.PauseChanged += paused => _dispatcher.TryEnqueue(() => IsPlaying = !paused);
+        _manager.DurationChanged += d => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) Duration = d; });
+        _manager.PauseChanged += paused => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) IsPlaying = !paused; });
         _manager.MediaLoaded += (media, start) =>
         {
             _dispatcher.TryEnqueue(() =>
             {
+                IsFlashActive = false;
                 CurrentTitle = media.FileName;
                 HasMedia = true;
                 IsPlaying = true;
@@ -142,6 +149,7 @@ public partial class PlayerViewModel : ObservableObject
         };
         _manager.PlaybackEnded += (_, reason) => _dispatcher.TryEnqueue(() =>
         {
+            if (IsFlashActive) return;
             IsPlaying = false;
             if (reason == PlaybackEndedReason.Stopped)
             {
@@ -151,14 +159,60 @@ public partial class PlayerViewModel : ObservableObject
                 CanPlayNext = false;
             }
         });
-        _manager.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => IsPlaying = false);
+        _manager.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) IsPlaying = false; });
         _manager.FileReady += () => _dispatcher.TryEnqueue(RefreshTracks);
+
+        // Flash Engine events
+        _flashEngine.PositionChanged += p => _dispatcher.TryEnqueue(() =>
+        {
+            if (!IsFlashActive || IsScrubbing) return;
+            var now = DateTime.UtcNow;
+            if ((now - _lastPositionUpdate).TotalMilliseconds < 200) return;
+            _lastPositionUpdate = now;
+            Position = p;
+        });
+        _flashEngine.DurationChanged += d => _dispatcher.TryEnqueue(() => { if (IsFlashActive) Duration = d; });
+        _flashEngine.PauseChanged += paused => _dispatcher.TryEnqueue(() => { if (IsFlashActive) IsPlaying = !paused; });
+        _flashEngine.MediaLoaded += (media, start) =>
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                IsFlashActive = true;
+                CurrentTitle = media.FileName;
+                HasMedia = true;
+                IsPlaying = true;
+            });
+            _ = RefreshAdjacentAsync(media.Id);
+        };
+        _flashEngine.PlaybackEnded += (endedMedia, reason) => _dispatcher.TryEnqueue(() =>
+        {
+            if (_flashEngine.CurrentMedia is not null && _flashEngine.CurrentMedia.Id != endedMedia.Id)
+            {
+                return;
+            }
+            if (!IsFlashActive) return;
+            IsPlaying = false;
+            if (reason == PlaybackEndedReason.Stopped)
+            {
+                IsFlashActive = false;
+                HasMedia = false;
+                CurrentTitle = null;
+                CanPlayPrevious = false;
+                CanPlayNext = false;
+            }
+        });
+        _flashEngine.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => { if (IsFlashActive) IsPlaying = false; });
     }
 
     [RelayCommand]
     private void PlayPause()
     {
         if (!HasMedia) return;
+        if (IsFlashActive)
+        {
+            _flashEngine.TogglePause();
+            return;
+        }
         if (!IsPlaying && Duration > 0 && Position >= Duration - 1)
         {
             _manager.Seek(0);
@@ -167,13 +221,18 @@ public partial class PlayerViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Skip(double seconds) => _manager.SeekRelative(seconds);
+    private void Skip(double seconds)
+    {
+        if (IsFlashActive) _flashEngine.SeekRelative(seconds);
+        else _manager.SeekRelative(seconds);
+    }
 
     [RelayCommand]
     private void SeekTo(double seconds)
     {
         if (seconds < 0 || (Duration > 0 && seconds > Duration)) return;
-        _manager.Seek(seconds);
+        if (IsFlashActive) _flashEngine.Seek(seconds);
+        else _manager.Seek(seconds);
     }
 
     [RelayCommand]
@@ -204,6 +263,7 @@ public partial class PlayerViewModel : ObservableObject
 
     partial void OnVolumeChanged(double value)
     {
+        if (IsFlashActive) _flashEngine.SetVolume(value);
         _manager.SetVolume(value);
         _volCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -225,7 +285,11 @@ public partial class PlayerViewModel : ObservableObject
         }
     }
 
-    partial void OnIsMutedChanged(bool value) => _manager.SetMute(value);
+    partial void OnIsMutedChanged(bool value)
+    {
+        if (IsFlashActive) _flashEngine.SetVolume(value ? 0 : Volume);
+        _manager.SetMute(value);
+    }
 
     partial void OnSpeedChanged(double value) => _manager.SetSpeed(value);
 

@@ -57,6 +57,12 @@ public sealed class MpvPlayer : IDisposable
         _mpv.SetOption("terminal", "no");
         // External subtitle auto-loading (fuzzy match) + audio language defaults.
         _mpv.SetOption("sub-auto", "fuzzy");
+        _mpv.SetOption("sub-margin-y", "36");
+        // Network streaming optimizations
+        _mpv.SetOption("user-agent", "QQPlayer/1.0");
+        _mpv.SetOption("network-timeout", "30");
+        _mpv.SetOption("demuxer-max-bytes", "150MiB");
+        _mpv.SetOption("demuxer-max-back-bytes", "50MiB");
     }
 
     public void Initialize()
@@ -142,6 +148,7 @@ public sealed class MpvPlayer : IDisposable
             _mpv.Command("stop");
         }
         _pendingSeek = startPosition is > 0 ? startPosition : null;
+        _logger?.LogInformation("Loading file: {File} (resume: {Start}s)", filePath, startPosition ?? 0);
         try
         {
             _mpv.Command("loadfile", filePath, "replace");
@@ -216,6 +223,18 @@ public sealed class MpvPlayer : IDisposable
         else
         {
             _mpv.SetPropertyString("video-sync", "audio");
+        }
+    }
+
+    /// <summary>Adjusts vertical margin for subtitles to avoid control bar occlusion.</summary>
+    public void SetSubtitleMargin(int marginY)
+    {
+        try
+        {
+            _mpv.SetPropertyInt64("sub-margin-y", marginY);
+        }
+        catch
+        {
         }
     }
 

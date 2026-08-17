@@ -85,6 +85,7 @@ public partial class LibraryItemViewModel : ObservableObject
     {
         get
         {
+            if (string.Equals(Ext, ".swf", StringComparison.OrdinalIgnoreCase)) return "Flash";
             var text = (FileName + " " + Path).ToUpperInvariant();
             if (text.Contains("AV1")) return "AV1";
             if (text.Contains("HEVC") || text.Contains("H265") || text.Contains("X265") || text.Contains("H.265")) return "HEVC";

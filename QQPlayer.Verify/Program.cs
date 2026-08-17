@@ -41,7 +41,17 @@ public static class Program
         Check("whitelist-mp4", MediaFilePolicy.IsSupportedFile("a.mp4"));
         Check("whitelist-mkv", MediaFilePolicy.IsSupportedFile("a.mkv"));
         Check("whitelist-avi", MediaFilePolicy.IsSupportedFile("a.avi"));
+        Check("whitelist-swf", MediaFilePolicy.IsSupportedFile("a.swf"));
+        Check("whitelist-iso", MediaFilePolicy.IsSupportedFile("a.iso"));
         Check("whitelist-rejects-txt", !MediaFilePolicy.IsSupportedFile("a.txt"));
+
+        var sampleSwf = @"E:\Code\Qflash\QFlashPlayer-web\1.swf";
+        if (File.Exists(sampleSwf))
+        {
+            var swfRes = SwfProbe.Probe(sampleSwf);
+            Check("swf-probe-duration", swfRes is not null && swfRes.Duration > 900 && swfRes.Duration < 920, $"got {swfRes?.Duration}");
+            Check("swf-probe-codecs", swfRes is { VideoCodec: "swf", AudioCodec: "mp3" }, $"got {swfRes?.VideoCodec}/{swfRes?.AudioCodec}");
+        }
 
         await SettingsRoundTripAsync();
         await LibraryAndHistoryAsync();

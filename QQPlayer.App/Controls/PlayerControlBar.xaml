@@ -30,9 +30,6 @@
                     Value="{Binding Position, Mode=TwoWay}"
                     VerticalAlignment="Center"
                     Margin="0,-4"
-                    PointerPressed="OnSeekPointerPressed"
-                    PointerReleased="OnSeekPointerReleased"
-                    PointerCaptureLost="OnSeekPointerCaptureLost"
                     ValueChanged="OnSeekValueChanged" />
                 <TextBlock
                     x:Name="TimeText"

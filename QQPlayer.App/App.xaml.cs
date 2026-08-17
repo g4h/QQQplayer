@@ -115,15 +115,17 @@ public partial class App : Application
         _ = RestoreLibraryAsync(library);
 
         // ---- Services ----
+        var flashEngine = new FlashPlaybackEngine(history, Logger);
         Services.Register(() => loggerFactory);
         Services.Register(() => settingsStore);
         Services.Register(() => history);
         Services.Register(() => thumbnails);
         Services.Register(() => library);
         Services.Register(() => playbackManager);
+        Services.Register(() => flashEngine);
         var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
-        Services.Register(() => new PlayerViewModel(playbackManager, library, dispatcherQueue, settingsStore));
+        Services.Register(() => new PlayerViewModel(playbackManager, flashEngine, library, dispatcherQueue, settingsStore));
         Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new VideoSurfaceHost());
 

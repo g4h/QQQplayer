@@ -9,26 +9,10 @@
         <!-- Video Surface ALWAYS fills the entire area -->
         <Grid x:Name="VideoHost" Background="{StaticResource VideoBackgroundBrush}" />
 
-        <!-- Empty State when no video is loaded -->
-        <Grid x:Name="EmptyState" Background="#0D0E12" Visibility="Visible">
-            <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="44,36" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="380">
-                    <Border Background="#1A6366F1" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
-                        <FontIcon Glyph="&#xE714;" FontFamily="Segoe Fluent Icons" FontSize="28" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <TextBlock Text="从媒体库选择视频开始播放" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" />
-                    <TextBlock Text="支持快捷键：空格 播放/暂停 · ← → 快退/快进 · N/P 换集 · F11 全屏" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextAlignment="Center" LineHeight="18" />
-                    <Button Click="OnOpenFileClick" HorizontalAlignment="Center" Background="{StaticResource AccentBrush}" Foreground="White" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="18,9">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE8E5;" FontFamily="Segoe Fluent Icons" FontSize="13" />
-                            <TextBlock Text="打开本地文件" FontWeight="SemiBold" FontSize="13" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Border>
-        </Grid>
+        <!-- Embedded Flash / SWF Courseware Surface -->
+        <WebView2 x:Name="FlashWebView"
+                  Visibility="Collapsed"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Stretch" />
     </Grid>
 </Page>
-
-
-

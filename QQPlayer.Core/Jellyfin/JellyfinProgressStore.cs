@@ -36,7 +36,8 @@ public sealed class JellyfinProgressStore : IPlaybackProgressStore
             IsPaused = false,
             IsMuted = false,
             PlayMethod = "DirectPlay",
-            PositionTicks = ToTicks(startPosition)
+            PositionTicks = ToTicks(startPosition),
+            EventName = "TimeUpdate"
         }, ct);
     }
 
@@ -49,8 +50,10 @@ public sealed class JellyfinProgressStore : IPlaybackProgressStore
             PlaySessionId = _client.PlaySessionId,
             CanSeek = true,
             IsPaused = paused,
+            IsMuted = false,
             PlayMethod = "DirectPlay",
-            PositionTicks = ToTicks(position)
+            PositionTicks = ToTicks(position),
+            EventName = paused ? "Pause" : "TimeUpdate"
         }, ct);
     }
 

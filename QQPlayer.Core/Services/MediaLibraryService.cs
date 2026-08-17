@@ -494,16 +494,31 @@ public sealed class MediaLibraryService : IAsyncDisposable
             media.LibraryId = folder.LibraryId;
             media.Directory = ParentDirectory(file);
 
-            if (media.Duration is null && _probe is not null)
+            if (media.Duration is null)
             {
-                var probe = await _probe.ProbeAsync(file, ct);
-                if (probe is not null)
+                if (string.Equals(media.Ext, ".swf", StringComparison.OrdinalIgnoreCase))
                 {
-                    media.Duration = probe.Duration;
-                    media.Width = probe.Width;
-                    media.Height = probe.Height;
-                    media.VideoCodec = probe.VideoCodec;
-                    media.AudioCodec = probe.AudioCodec;
+                    var swf = SwfProbe.Probe(file, _logger);
+                    if (swf is not null)
+                    {
+                        media.Duration = swf.Duration;
+                        media.Width = swf.Width;
+                        media.Height = swf.Height;
+                        media.VideoCodec = swf.VideoCodec;
+                        media.AudioCodec = swf.AudioCodec;
+                    }
+                }
+                else if (_probe is not null)
+                {
+                    var probe = await _probe.ProbeAsync(file, ct);
+                    if (probe is not null)
+                    {
+                        media.Duration = probe.Duration;
+                        media.Width = probe.Width;
+                        media.Height = probe.Height;
+                        media.VideoCodec = probe.VideoCodec;
+                        media.AudioCodec = probe.AudioCodec;
+                    }
                 }
             }
 

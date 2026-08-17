@@ -45,6 +45,7 @@ public sealed class MpvInstance : IDisposable
     {
         var err = MpvNative.mpv_initialize(_handle);
         if (err < 0) throw new InvalidOperationException($"mpv_initialize: {MpvNative.ErrorString(err)}");
+        _ = MpvNative.mpv_request_log_messages(_handle, "info");
     }
 
     /// <summary>Starts the event pump (property observations deliver after this).</summary>

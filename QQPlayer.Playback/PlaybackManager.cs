@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using QQPlayer.Core.Policies;
 using QQPlayer.Core.Services;
 using QQPlayer.Data.Entities;
 
@@ -44,7 +45,11 @@ public sealed class PlaybackManager : IDisposable
 
         _player.PositionChanged += p => PositionChanged?.Invoke(p);
         _player.DurationChanged += d => DurationChanged?.Invoke(d);
-        _player.PauseChanged += p => PauseChanged?.Invoke(p);
+        _player.PauseChanged += p =>
+        {
+            PauseChanged?.Invoke(p);
+            _ = FlushProgressAsync();
+        };
         _player.PlaybackEnded += OnPlayerEnded;
         _player.LoadFailed += msg => ErrorOccurred?.Invoke(msg);
         _player.FileReady += () => FileReady?.Invoke();
@@ -104,13 +109,19 @@ public sealed class PlaybackManager : IDisposable
         var pos = _player.Position;
         var dur = _player.Duration;
         var media = CurrentMedia;
+        var store = _activeStore;
+        var key = _activeKey;
+
         StopSaveTimer();
         _player.Stop();
         CurrentMedia = null;
-        if (media is not null && pos is { } p && p >= 0)
-            _ = ReportStoppedAsync(p, dur ?? 0, completed: false);
         _activeStore = null;
         _activeKey = null;
+
+        if (media is not null && store is not null && !string.IsNullOrEmpty(key) && pos is { } p && p >= 0)
+        {
+            _ = store.OnPlaybackStoppedAsync(key, p, dur ?? 0, completed: false);
+        }
         if (media is not null) PlaybackEnded?.Invoke(media, PlaybackEndedReason.Stopped);
     }
 
@@ -121,6 +132,7 @@ public sealed class PlaybackManager : IDisposable
     public void SetMute(bool mute) => _player.SetMute(mute);
     public void SetSpeed(double speed) => _player.SetSpeed(speed);
     public void Screenshot(string filePath) => _player.Screenshot(filePath);
+    public void SetSubtitleMargin(int marginY) => _player.SetSubtitleMargin(marginY);
 
     private void StartSaveTimer()
     {
@@ -157,37 +169,35 @@ public sealed class PlaybackManager : IDisposable
         }
     }
 
-    private async Task ReportStoppedAsync(double position, double duration, bool completed)
-    {
-        if (_activeStore is null || string.IsNullOrEmpty(_activeKey)) return;
-        try
-        {
-            await _activeStore.OnPlaybackStoppedAsync(_activeKey, position, duration, completed);
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "Progress stop report failed for {Key}", _activeKey);
-        }
-    }
-
     private async void OnPlayerEnded(PlaybackEndedReason reason)
     {
         var media = CurrentMedia;
+        var store = _activeStore;
+        var key = _activeKey;
         if (media is null) return;
         try
         {
             var pos = _player.Position ?? 0;
             var dur = _player.Duration ?? 0;
-            await ReportStoppedAsync(pos, dur, reason == PlaybackEndedReason.Completed);
+            if (store is not null && !string.IsNullOrEmpty(key))
+            {
+                var completed = reason == PlaybackEndedReason.Completed ||
+                               (dur > 0 && dur - pos <= ResumePolicy.EndToleranceSeconds);
+                await store.OnPlaybackStoppedAsync(key, pos, dur, completed);
+            }
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "History write on end failed for {File}", media.Path);
         }
-        StopSaveTimer();
-        _activeStore = null;
-        _activeKey = null;
-        PlaybackEnded?.Invoke(media, reason);
+        finally
+        {
+            StopSaveTimer();
+            CurrentMedia = null;
+            _activeStore = null;
+            _activeKey = null;
+            PlaybackEnded?.Invoke(media, reason);
+        }
     }
 
     public async Task FlushProgressAsync(CancellationToken ct = default)
@@ -199,6 +209,8 @@ public sealed class PlaybackManager : IDisposable
     {
         StopSaveTimer();
         var media = CurrentMedia;
+        var store = _activeStore;
+        var key = _activeKey;
         double pos = 0;
         double dur = 0;
         try
@@ -210,9 +222,9 @@ public sealed class PlaybackManager : IDisposable
         {
         }
         try { _player.Dispose(); } catch { }
-        if (media is not null && pos >= 0)
+        if (media is not null && store is not null && !string.IsNullOrEmpty(key) && pos >= 0)
         {
-            try { ReportStoppedAsync(pos, dur, completed: false).ConfigureAwait(false).GetAwaiter().GetResult(); }
+            try { store.OnPlaybackStoppedAsync(key, pos, dur, completed: false).ConfigureAwait(false).GetAwaiter().GetResult(); }
             catch { }
         }
         CurrentMedia = null;

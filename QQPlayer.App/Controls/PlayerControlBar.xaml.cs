@@ -166,23 +166,27 @@ public sealed partial class PlayerControlBar : UserControl
     private void OnSeekPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         _scrubbing = true;
-        _vm.IsScrubbing = true;
+        if (_vm is not null) _vm.IsScrubbing = true;
     }
 
     private void OnSeekPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (!_scrubbing) return;
         _scrubbing = false;
-        _vm.IsScrubbing = false;
-        _vm.SeekToCommand.Execute(SeekSlider.Value);
+        if (_vm is not null)
+        {
+            _vm.IsScrubbing = false;
+            _vm.SeekToCommand.Execute(SeekSlider.Value);
+        }
     }
 
     private void OnSeekPointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (!_scrubbing) return;
         _scrubbing = false;
-        _vm.IsScrubbing = false;
-        _vm.SeekToCommand.Execute(SeekSlider.Value);
+        if (_vm is not null)
+        {
+            _vm.IsScrubbing = false;
+            _vm.SeekToCommand.Execute(SeekSlider.Value);
+        }
     }
 
     private void OnSeekValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)

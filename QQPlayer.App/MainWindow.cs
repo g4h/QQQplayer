@@ -74,6 +74,11 @@ public sealed partial class MainWindow : Window
                     {
                         DispatcherQueue.TryEnqueue(() =>
                         {
+                            var flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
+                            if (flashEngine.IsActive)
+                            {
+                                _ = flashEngine.StopAsync();
+                            }
                             App.Services.Resolve<PlaybackManager>().Stop();
                             if (_fullscreen) ToggleFullscreen();
                             NavigateToLibrary();
@@ -145,27 +150,27 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
-        catch (Exception ex)
+        catch
         {
-            App.Logger?.LogWarning(ex, "Failed to list Jellyfin views");
         }
-
+        NavView.MenuItems.Add(new NavigationViewItem
+        {
+            Tag = "newlibrary",
+            Content = "新建媒体库",
+            Icon = new FontIcon { Glyph = "\uE710", FontFamily = new FontFamily("Segoe Fluent Icons") }
+        });
         NavView.MenuItems.Add(new NavigationViewItem
         {
             Tag = "player",
-            Content = "播放",
-            Icon = new FontIcon { Glyph = "\uE714", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            Content = "播放器",
+            Icon = new FontIcon { Glyph = "\uE768", FontFamily = new FontFamily("Segoe Fluent Icons") }
         });
 
-        if (CurrentLibraryId == 0 && libraries.Count > 0)
-        {
-            CurrentLibraryId = libraries[0].Id;
-        }
         if (NavView.SelectedItem is null && NavView.MenuItems.Count > 0)
         {
-            var match = NavView.MenuItems.OfType<NavigationViewItem>()
-                .FirstOrDefault(i => i.Tag as string == "lib:" + CurrentLibraryId);
-            NavView.SelectedItem = match ?? NavView.MenuItems[0];
+            var first = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string)?.StartsWith("lib:") == true);
+            if (first is not null)
+                NavView.SelectedItem = first;
         }
     }
 
@@ -245,20 +250,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task RenameLibraryAsync(int id, string currentName)
+    private async Task RenameLibraryAsync(int id, string oldName)
     {
-        var input = new TextBox { Text = currentName };
+        var input = new TextBox { Text = oldName };
         var dialog = new ContentDialog
         {
             Title = "重命名媒体库",
             Content = input,
             PrimaryButtonText = "保存",
             CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
             XamlRoot = Content.XamlRoot
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
         var name = input.Text.Trim();
         if (string.IsNullOrEmpty(name)) return;
+
         await App.Services.Resolve<MediaLibraryService>().RenameLibraryAsync(id, name);
         await RefreshLibraryMenuAsync();
     }
@@ -324,8 +332,11 @@ public sealed partial class MainWindow : Window
         try
         {
             var manager = App.Services.Resolve<PlaybackManager>();
+            var flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
+
             if (item.Source == JellyfinClient.SourceName && !string.IsNullOrEmpty(item.ExternalId))
             {
+                await flashEngine.StopAsync();
                 var jellyfin = App.Services.Resolve<JellyfinClient>();
                 var resume = await manager.GetResumePointAsync(jellyfin.Progress, item.ExternalId);
                 var media = new MediaFile
@@ -356,6 +367,17 @@ public sealed partial class MainWindow : Window
     public async Task PlayMediaAsync(MediaFile media, double startPosition)
     {
         var manager = App.Services.Resolve<PlaybackManager>();
+        var flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
+
+        if (string.Equals(media.Ext, ".swf", StringComparison.OrdinalIgnoreCase))
+        {
+            manager.Stop();
+            NavigateToPlayer();
+            await flashEngine.StartPlaybackAsync(media, startPosition);
+            return;
+        }
+
+        await flashEngine.StopAsync();
         var videoHost = App.Services.Resolve<VideoSurfaceHost>();
         videoHost.Attach(manager.Player);
         NavigateToPlayer();
@@ -457,9 +479,14 @@ public sealed partial class MainWindow : Window
     }
 
     public event Action? FullscreenChanged;
+    private DateTime _lastFullscreenToggle = DateTime.MinValue;
 
     public void ToggleFullscreen()
     {
+        var now = DateTime.UtcNow;
+        if ((now - _lastFullscreenToggle).TotalMilliseconds < 350) return;
+        _lastFullscreenToggle = now;
+
         if (!_fullscreen)
         {
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);

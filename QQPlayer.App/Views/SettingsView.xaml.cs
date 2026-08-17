@@ -25,7 +25,7 @@ public sealed partial class SettingsView : Page
 
         GpuText.Text = _vm.GpuSummary;
         var exeTime = System.IO.File.GetLastWriteTime(typeof(App).Assembly.Location);
-        AppVersionText.Text = $"v1.0.0 (WinUI 3 + libmpv 内核 · 构建于 {exeTime:yyyy-MM-dd HH:mm})";
+        AppVersionText.Text = $"v2.0.0 (WinUI 3 + libmpv + Ruffle 双引擎 · 构建于 {exeTime:yyyy-MM-dd HH:mm})";
         UpscaleSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
         HdrSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
         if (!_vm.HasNvidiaGpu)
