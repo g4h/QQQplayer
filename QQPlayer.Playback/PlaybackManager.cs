@@ -17,13 +17,22 @@ public sealed class PlaybackManager : IDisposable
     private readonly ILogger? _logger;
     private System.Threading.Timer? _saveTimer;
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _playbackGate = new(1, 1);
+    private readonly SemaphoreSlim _progressGate = new(1, 1);
+    private readonly object _sessionGate = new();
+    private Task _pendingProgressWrite = Task.CompletedTask;
+    private bool _disposed;
     private IPlaybackProgressStore? _activeStore;
     private string? _activeKey;
-
+    private long _playbackSessionId;
+    private long _pendingReadySessionId = -1;
+    private long _notifiedReadySessionId = -1;
+    private CancellationTokenSource? _loadCts;
     public MediaFile? CurrentMedia { get; private set; }
     public string? CurrentProgressKey => _activeKey;
     public MpvPlayer Player => _player;
     public EnhancementPipeline Pipeline => _pipeline;
+    public long CurrentSessionId => Interlocked.Read(ref _playbackSessionId);
 
     /// <summary>A media file started playing: (media, resumePositionOrNull).</summary>
     public event Action<MediaFile, double?>? MediaLoaded;
@@ -35,6 +44,9 @@ public sealed class PlaybackManager : IDisposable
     public event Action<string>? ErrorOccurred;
     public event Action? FileReady;
 
+    private double _lastKnownPosition;
+    private double _lastKnownDuration;
+
     public PlaybackManager(MpvPlayer player, EnhancementPipeline pipeline,
         IPlaybackProgressStore history, ILogger? logger = null)
     {
@@ -43,8 +55,16 @@ public sealed class PlaybackManager : IDisposable
         _localHistory = history;
         _logger = logger;
 
-        _player.PositionChanged += p => PositionChanged?.Invoke(p);
-        _player.DurationChanged += d => DurationChanged?.Invoke(d);
+        _player.PositionChanged += p =>
+        {
+            _lastKnownPosition = p;
+            PositionChanged?.Invoke(p);
+        };
+        _player.DurationChanged += d =>
+        {
+            _lastKnownDuration = d;
+            DurationChanged?.Invoke(d);
+        };
         _player.PauseChanged += p =>
         {
             PauseChanged?.Invoke(p);
@@ -52,7 +72,17 @@ public sealed class PlaybackManager : IDisposable
         };
         _player.PlaybackEnded += OnPlayerEnded;
         _player.LoadFailed += msg => ErrorOccurred?.Invoke(msg);
-        _player.FileReady += () => FileReady?.Invoke();
+        _player.FileReady += OnPlayerFileReady;
+    }
+
+    private void OnPlayerFileReady()
+    {
+        var session = Interlocked.Read(ref _playbackSessionId);
+        if (session != _pendingReadySessionId || session == _notifiedReadySessionId || CurrentMedia is null) return;
+        _notifiedReadySessionId = session;
+        StartSaveTimer();
+        FileReady?.Invoke();
+        MediaLoaded?.Invoke(CurrentMedia, _player.Position ?? 0);
     }
 
     /// <summary>Resume point for a file, or null when it should start from the beginning.</summary>
@@ -76,26 +106,66 @@ public sealed class PlaybackManager : IDisposable
     public async Task StartPlaybackAsync(MediaFile media, double startPosition,
         IPlaybackProgressStore? store, string? progressKey, CancellationToken ct = default)
     {
-        await FlushProgressAsync(ct);
-
-        CurrentMedia = media;
-        _activeStore = store ?? (media.Id > 0 ? _localHistory : null);
-        _activeKey = progressKey ?? (media.Id > 0 ? media.Id.ToString() : null);
-        if (_activeStore is not null && _activeKey is not null)
+        CancellationTokenSource linkedCts;
+        long sessionId;
+        lock (_sessionGate)
         {
-            try { await _activeStore.OnPlaybackStartedAsync(_activeKey, startPosition, ct); }
-            catch (Exception ex) { _logger?.LogWarning(ex, "Progress start report failed"); }
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _loadCts?.Cancel();
+            _loadCts?.Dispose();
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _loadCts = linkedCts;
+            sessionId = Interlocked.Increment(ref _playbackSessionId);
         }
 
-        await Task.Run(() =>
+        var token = linkedCts.Token;
+        await _playbackGate.WaitAsync(token);
+        try
         {
+            token.ThrowIfCancellationRequested();
+            StopSaveTimer();
+            await PersistProgressAsync(CancellationToken.None);
+            await DrainProgressWritesAsync(token);
+            CurrentMedia = media;
+            _activeStore = store ?? (media.Id > 0 ? _localHistory : null);
+            _activeKey = progressKey ?? (media.Id > 0 ? media.Id.ToString() : null);
+            _lastKnownPosition = startPosition;
+            _lastKnownDuration = media.Duration ?? 0;
+
+            if (_activeStore is not null && _activeKey is not null)
+            {
+                try { await _activeStore.OnPlaybackStartedAsync(_activeKey, startPosition, token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception ex) { _logger?.LogWarning(ex, "Progress start report failed"); }
+            }
+
+            token.ThrowIfCancellationRequested();
+            _pendingReadySessionId = sessionId;
+            _notifiedReadySessionId = -1;
             _pipeline.ApplyDecodeMode();
             _player.Load(media.Path, startPosition);
             _pipeline.ApplyAll();
-        }, ct);
-
-        StartSaveTimer();
-        MediaLoaded?.Invoke(media, startPosition);
+            token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _logger?.LogDebug("StartPlaybackAsync cancelled for {File}", media.Path);
+            throw;
+        }
+        catch
+        {
+            if (Interlocked.Read(ref _playbackSessionId) == sessionId)
+            {
+                CurrentMedia = null;
+                _activeStore = null;
+                _activeKey = null;
+            }
+            throw;
+        }
+        finally
+        {
+            _playbackGate.Release();
+        }
     }
 
     /// <summary>Restarts the current file from the beginning.</summary>
@@ -103,26 +173,47 @@ public sealed class PlaybackManager : IDisposable
     public void Pause() => _player.Pause();
     public void Play() => _player.Play();
 
-    /// <summary>Stops playback and persists the position reached before stopping.</summary>
-    public void Stop()
+    /// <summary>Stops playback asynchronously and persists the position reached before stopping.</summary>
+    public async Task StopAsync(CancellationToken ct = default)
     {
-        var pos = _player.Position;
-        var dur = _player.Duration;
-        var media = CurrentMedia;
-        var store = _activeStore;
-        var key = _activeKey;
-
-        StopSaveTimer();
-        _player.Stop();
-        CurrentMedia = null;
-        _activeStore = null;
-        _activeKey = null;
-
-        if (media is not null && store is not null && !string.IsNullOrEmpty(key) && pos is { } p && p >= 0)
+        CancellationTokenSource? load;
+        lock (_sessionGate)
         {
-            _ = store.OnPlaybackStoppedAsync(key, p, dur ?? 0, completed: false);
+            Interlocked.Increment(ref _playbackSessionId);
+            load = _loadCts;
+            _loadCts = null;
         }
-        if (media is not null) PlaybackEnded?.Invoke(media, PlaybackEndedReason.Stopped);
+        load?.Cancel();
+        load?.Dispose();
+
+        await _playbackGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var pos = (_player.Position is { } p && double.IsFinite(p) && p >= 0) ? p : _lastKnownPosition;
+            var dur = (_player.Duration is { } val && double.IsFinite(val) && val > 0) ? val : _lastKnownDuration;
+            var media = CurrentMedia;
+            var store = _activeStore;
+            var key = _activeKey;
+
+            StopSaveTimer();
+            _player.Stop();
+            CurrentMedia = null;
+            _activeStore = null;
+            _activeKey = null;
+
+            if (media is not null && store is not null && !string.IsNullOrEmpty(key) &&
+                double.IsFinite(pos) && pos >= 0)
+            {
+                var d = (double.IsFinite(dur) && dur > 0) ? dur : 0;
+                await QueueProgressWrite(() => store.OnPlaybackStoppedAsync(key, pos, d, completed: false),
+                    "Failed to save stop progress");
+            }
+            if (media is not null) PlaybackEnded?.Invoke(media, PlaybackEndedReason.Stopped);
+        }
+        finally
+        {
+            _playbackGate.Release();
+        }
     }
 
     public void Seek(double seconds) => _player.Seek(seconds);
@@ -152,52 +243,49 @@ public sealed class PlaybackManager : IDisposable
         }
     }
 
-    private async Task PersistProgressAsync(CancellationToken ct = default)
+    private Task PersistProgressAsync(CancellationToken ct = default)
     {
-        if (_activeStore is null || string.IsNullOrEmpty(_activeKey)) return;
+        var store = _activeStore;
+        var key = _activeKey;
+        if (store is null || string.IsNullOrEmpty(key)) return Task.CompletedTask;
+
         var position = _player.Position;
         var duration = _player.Duration;
-        if (position is not { } pos || pos < 0) return;
-        try
-        {
-            var paused = _player.IsPaused ?? false;
-            await _activeStore.SaveProgressAsync(_activeKey, pos, duration ?? 0, paused, ct);
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "Progress save failed for {Key}", _activeKey);
-        }
+        if (position is not { } pos || !double.IsFinite(pos) || pos < 0) return Task.CompletedTask;
+
+        var dur = (duration is { } d && double.IsFinite(d) && d > 0) ? d : 0;
+        if (dur > 0 && pos > dur) pos = dur;
+        var paused = _player.IsPaused ?? false;
+        return QueueProgressWrite(() => store.SaveProgressAsync(key, pos, dur, paused, ct),
+            "Progress save failed for " + key, cancellationToken: ct);
     }
 
-    private async void OnPlayerEnded(PlaybackEndedReason reason)
+    private void OnPlayerEnded(PlaybackEndedReason reason)
     {
         var media = CurrentMedia;
         var store = _activeStore;
         var key = _activeKey;
         if (media is null) return;
-        try
+
+        var pos = _player.Position ?? 0;
+        var dur = _player.Duration ?? 0;
+        if (!double.IsFinite(pos) || pos < 0) pos = 0;
+        if (!double.IsFinite(dur) || dur < 0) dur = 0;
+
+        StopSaveTimer();
+        CurrentMedia = null;
+        _activeStore = null;
+        _activeKey = null;
+
+        QueueProgressWrite(async () =>
         {
-            var pos = _player.Position ?? 0;
-            var dur = _player.Duration ?? 0;
             if (store is not null && !string.IsNullOrEmpty(key))
             {
                 var completed = reason == PlaybackEndedReason.Completed ||
                                (dur > 0 && dur - pos <= ResumePolicy.EndToleranceSeconds);
                 await store.OnPlaybackStoppedAsync(key, pos, dur, completed);
             }
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "History write on end failed for {File}", media.Path);
-        }
-        finally
-        {
-            StopSaveTimer();
-            CurrentMedia = null;
-            _activeStore = null;
-            _activeKey = null;
-            PlaybackEnded?.Invoke(media, reason);
-        }
+        }, "History write on end failed for " + media.Path, () => PlaybackEnded?.Invoke(media, reason));
     }
 
     public async Task FlushProgressAsync(CancellationToken ct = default)
@@ -205,30 +293,91 @@ public sealed class PlaybackManager : IDisposable
         await PersistProgressAsync(ct);
     }
 
-    public void Dispose()
+    private Task QueueProgressWrite(Func<Task> write, string errorMessage, Action? completed = null,
+        CancellationToken cancellationToken = default)
     {
-        StopSaveTimer();
-        var media = CurrentMedia;
-        var store = _activeStore;
-        var key = _activeKey;
-        double pos = 0;
-        double dur = 0;
+        lock (_gate)
+        {
+            _pendingProgressWrite = RunProgressWriteAsync(
+                _pendingProgressWrite, write, errorMessage, completed, cancellationToken);
+            return _pendingProgressWrite;
+        }
+    }
+
+    private async Task RunProgressWriteAsync(Task previous, Func<Task> write, string errorMessage,
+        Action? completed, CancellationToken cancellationToken)
+    {
         try
         {
-            pos = _player.Position ?? 0;
-            dur = _player.Duration ?? 0;
+            await previous.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await _progressGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try { await write().ConfigureAwait(false); }
+            finally { _progressGate.Release(); }
         }
-        catch
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception ex)
         {
+            _logger?.LogWarning(ex, "{Message}", errorMessage);
         }
-        try { _player.Dispose(); } catch { }
-        if (media is not null && store is not null && !string.IsNullOrEmpty(key) && pos >= 0)
+        finally
         {
-            try { store.OnPlaybackStoppedAsync(key, pos, dur, completed: false).ConfigureAwait(false).GetAwaiter().GetResult(); }
-            catch { }
+            completed?.Invoke();
         }
-        CurrentMedia = null;
-        _activeStore = null;
-        _activeKey = null;
+    }
+
+    private Task DrainProgressWritesAsync(CancellationToken ct)
+    {
+        Task pending;
+        lock (_gate) pending = _pendingProgressWrite;
+        return pending.WaitAsync(ct);
+    }
+
+    public void Dispose()
+    {
+        CancellationTokenSource? load;
+        lock (_sessionGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Interlocked.Increment(ref _playbackSessionId);
+            load = _loadCts;
+            _loadCts = null;
+        }
+        load?.Cancel();
+        load?.Dispose();
+
+        StopSaveTimer();
+        _playbackGate.Wait();
+        try
+        {
+            var media = CurrentMedia;
+            var store = _activeStore;
+            var key = _activeKey;
+            var pos = _player.Position ?? 0;
+            var dur = _player.Duration ?? 0;
+            if (media is not null && store is not null && !string.IsNullOrEmpty(key) &&
+                double.IsFinite(pos) && pos >= 0)
+            {
+                var d = double.IsFinite(dur) && dur > 0 ? dur : 0;
+                QueueProgressWrite(() => store.OnPlaybackStoppedAsync(key, pos, d, completed: false),
+                    "Failed to save shutdown progress");
+            }
+            DrainProgressWritesAsync(CancellationToken.None).GetAwaiter().GetResult();
+            _player.Dispose();
+            CurrentMedia = null;
+            _activeStore = null;
+            _activeKey = null;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Playback shutdown failed");
+        }
+        finally
+        {
+            _playbackGate.Release();
+            _playbackGate.Dispose();
+            _progressGate.Dispose();
+        }
     }
 }

@@ -26,9 +26,12 @@ public class QplayerDbContext : DbContext
         modelBuilder.Entity<MediaFile>(e =>
         {
             e.ToTable("MediaFile");
-            e.HasIndex(x => x.Path).IsUnique();
+            e.HasIndex(x => x.Path);
+            e.HasIndex(x => x.PathKey).IsUnique();
             e.HasIndex(x => new { x.LibraryId, x.Directory });
+            e.HasIndex(x => x.LibraryFolderId);
             e.Property(x => x.Path).IsRequired();
+            e.Property(x => x.PathKey).IsRequired();
             e.Property(x => x.Directory).IsRequired();
             e.Property(x => x.FileName).IsRequired();
             e.Property(x => x.Ext).IsRequired();
@@ -41,6 +44,9 @@ public class QplayerDbContext : DbContext
             e.HasOne(x => x.Metadata).WithOne(x => x.Media)
                 .HasForeignKey<Metadata>(x => x.MediaId)
                 .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.LibraryFolder).WithMany(x => x.MediaFiles)
+                .HasForeignKey(x => x.LibraryFolderId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<Library>(e =>
@@ -85,6 +91,7 @@ public class QplayerDbContext : DbContext
         {
             e.ToTable("PlaybackHistory");
             e.HasIndex(x => x.MediaId).IsUnique();
+            e.HasIndex(x => new { x.Completed, x.LastPlayedAt });
         });
 
         modelBuilder.Entity<Thumbnail>(e =>

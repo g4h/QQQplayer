@@ -114,6 +114,18 @@ public sealed partial class PosterCard : UserControl
     {
         ThumbnailImage.Visibility = Visibility.Collapsed;
         Placeholder.Visibility = Visibility.Visible;
+        if (Item?.IsSwf == true)
+        {
+            PlaceholderIcon.Glyph = "\uE945"; // Flash / Lightning
+            if (Application.Current.Resources.TryGetValue("AccentBrush", out var accent))
+                PlaceholderIcon.Foreground = (Brush)accent;
+        }
+        else
+        {
+            PlaceholderIcon.Glyph = "\uE8B7"; // Videos / Movie reel
+            if (Application.Current.Resources.TryGetValue("AccentLightBrush", out var accentLight))
+                PlaceholderIcon.Foreground = (Brush)accentLight;
+        }
     }
 
     private void OnPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -134,10 +146,6 @@ public sealed partial class PosterCard : UserControl
         HoverOverlay.Visibility = Visibility.Collapsed;
     }
 
-    private void OnCardTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
-    {
-        if (Item is not null) MainWindow.Instance?.PlayItem(Item);
-    }
 
     private void OnPlayClick(object sender, RoutedEventArgs e)
     {
@@ -149,10 +157,11 @@ public sealed partial class PosterCard : UserControl
         if (Item is not null) MainWindow.Instance?.PlayPath(Item.Path);
     }
 
-    private void OnToggleWatchedClick(object sender, RoutedEventArgs e)
+    private async void OnToggleWatchedClick(object sender, RoutedEventArgs e)
     {
         if (Item is null) return;
-        Item.Completed = !Item.Completed;
+        var libVm = App.Services.Resolve<LibraryViewModel>();
+        await libVm.ToggleItemWatchedAsync(Item);
     }
 
     private void OnOpenInExplorerClick(object sender, RoutedEventArgs e)

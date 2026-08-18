@@ -260,15 +260,7 @@
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:LibraryItemViewModel">
-                            <Button
-                                Click="OnPosterClick"
-                                Tag="{x:Bind}"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Padding="0"
-                                HorizontalAlignment="Left">
-                                <controls:PosterCard Item="{x:Bind}" />
-                            </Button>
+                            <controls:PosterCard Item="{x:Bind}" Width="214" Height="158" />
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
@@ -298,7 +290,7 @@
                                         <ColumnDefinition Width="140" />
                                         <ColumnDefinition Width="80" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="&#xE714;" FontFamily="Segoe Fluent Icons" FontSize="16"
+                                    <FontIcon Glyph="{x:Bind ItemIconGlyph}" FontFamily="Segoe Fluent Icons" FontSize="16"
                                               Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}" />
@@ -324,7 +316,7 @@
         <Grid Grid.Row="3" x:Name="EmptyState" Visibility="Collapsed" Margin="0,32,0,0">
             <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="40,32" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="360">
-                    <Border Background="#1A6366F1" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
+                    <Border Background="{StaticResource AccentSubtleBrush}" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
                         <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="28" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <TextBlock x:Name="EmptyTitle" Text="此目录暂无视频" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" />
@@ -333,6 +325,25 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="12" />
                             <TextBlock Text="添加文件夹" FontWeight="SemiBold" FontSize="13" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Error State -->
+        <Grid Grid.Row="3" x:Name="ErrorState" Visibility="Collapsed" Margin="0,32,0,0">
+            <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="40,32" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="400">
+                    <Border Background="#26EF4444" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE783;" FontFamily="Segoe Fluent Icons" FontSize="28" Foreground="#FFEF4444" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="加载失败" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="ErrorDetailText" Text="无法连接到媒体库服务器" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" LineHeight="20" />
+                    <Button Click="OnRetryClick" HorizontalAlignment="Center" Background="{StaticResource AccentBrush}" Foreground="White" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="16,8">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" FontSize="12" />
+                            <TextBlock Text="重试" FontWeight="SemiBold" FontSize="13" />
                         </StackPanel>
                     </Button>
                 </StackPanel>

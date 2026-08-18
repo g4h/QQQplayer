@@ -1,9 +1,11 @@
 // QFlash Embedded SWF Player Module for QQPlayer
 (function () {
   'use strict';
+  let activeSessionId = 0;
 
   function postMsg(obj) {
     if (window.chrome && window.chrome.webview && window.chrome.webview.postMessage) {
+      if (obj && typeof obj === 'object') obj.sessionId = activeSessionId;
       window.chrome.webview.postMessage(typeof obj === 'string' ? obj : JSON.stringify(obj));
     }
   }
@@ -164,7 +166,7 @@
   }
 
   let currentVolumeGain = 1.0;
-
+  let playbackRate = 1.0;
   const AudioCtl = {
     ctx: null, buffer: null, gain: null, source: null, html: null,
     mode: 'none', startCtxTime: 0, startOffset: 0, playing: false, url: null,
@@ -214,7 +216,7 @@
 
     currentTime() {
       if (this.mode === 'buffer') {
-        if (this.playing && this.ctx) return this.startOffset + (this.ctx.currentTime - this.startCtxTime);
+        if (this.playing && this.ctx) return this.startOffset + (this.ctx.currentTime - this.startCtxTime) * playbackRate;
         return this.startOffset;
       }
       if (this.mode === 'html' && this.html) return this.html.currentTime || 0;
@@ -235,6 +237,7 @@
         const src = this.ctx.createBufferSource();
         src.buffer = this.buffer;
         src.connect(this.gain);
+        src.playbackRate.value = playbackRate;
         const dur = this.buffer.duration;
         const off = Math.min(this.startOffset, Math.max(0, dur - 0.05));
         src.start(0, off);
@@ -245,6 +248,7 @@
       } else if (this.mode === 'html') {
         this.html.currentTime = this.startOffset;
         this.html.volume = 1;
+        this.html.playbackRate = playbackRate;
         await this.html.play();
         this.playing = true;
       }
@@ -275,6 +279,20 @@
       else if (this.html) this.html.volume = Math.min(1, v);
     },
 
+    setSpeed(rate) {
+      const next = Math.max(0.25, Math.min(Number(rate) || 1, 4));
+      if (this.mode === 'buffer' && this.playing && this.ctx) {
+        const position = this.currentTime();
+        this.startOffset = position;
+        this.stopSource();
+        playbackRate = next;
+        this.play(position).catch((e) => postMsg({ type: 'error', message: 'Speed error: ' + (e && e.message ? e.message : String(e)) }));
+      } else {
+        playbackRate = next;
+        if (this.html) this.html.playbackRate = next;
+      }
+    },
+
     destroy() {
       this.pause();
       if (this.html) { this.html.removeAttribute('src'); this.html.load(); this.html = null; }
@@ -303,7 +321,7 @@
       return Math.max(0, f);
     }
     let f = timelineOffset;
-    if (playing) f += Math.floor((playedMs + (performance.now() - lastPlayTs)) / 1000 * fps);
+    if (playing) f += Math.floor((playedMs + (performance.now() - lastPlayTs) * playbackRate) / 1000 * fps);
     else f += Math.floor(playedMs / 1000 * fps);
     if (sourceFrames > 0 && f >= sourceFrames) f = sourceFrames - 1;
     return Math.max(0, f);
@@ -366,6 +384,7 @@
     lastName = name;
     try {
       AudioCtl.destroy();
+      playbackRate = Math.max(0.25, Math.min(playbackRate, 4));
       const raw = await toUncompressedSwf(buffer);
       const parsed = parseSwf(raw);
       parsedSwf = parsed;
@@ -437,7 +456,7 @@
       try { player.play(); } catch (e) {}
       if (AudioCtl.mode !== 'none') AudioCtl.play().catch(() => {});
     } else {
-      playedMs += performance.now() - lastPlayTs;
+      playedMs += (performance.now() - lastPlayTs) * playbackRate;
       try { player.pause(); } catch (e) {}
       AudioCtl.pause();
     }
@@ -445,16 +464,21 @@
 
   // ====== Public QFlash API ======
   window.QFlash = {
-    async openUrl(url, name, startPosition) {
+    async openUrl(url, name, startPosition, sessionId) {
+      const requestedSession = Number(sessionId) || 0;
+      activeSessionId = requestedSession;
       try {
         const resp = await fetch(url);
+        if (requestedSession !== activeSessionId) return;
         if (!resp.ok) throw new Error('加载媒体失败: HTTP ' + resp.status);
         const buf = await resp.arrayBuffer();
+        if (requestedSession !== activeSessionId) return;
         await loadSwf(buf, name || 'courseware.swf', startPosition || 0);
       } catch (err) {
-        postMsg({ type: 'error', message: err && err.message ? err.message : String(err) });
+        if (requestedSession === activeSessionId)
+          postMsg({ type: 'error', message: err && err.message ? err.message : String(err) });
       }
-    },
+    }, 
     play() {
       if (!playing) setPlaying(true);
     },
@@ -483,6 +507,19 @@
       else if (player) {
         try { player.volume = v; } catch (e) {}
       }
+    },
+    setSpeed(rate) {
+      const next = Math.max(0.25, Math.min(Number(rate) || 1, 4));
+      if (AudioCtl.mode !== 'none') {
+        AudioCtl.setSpeed(next);
+      } else if (playing) {
+        playedMs += (performance.now() - lastPlayTs) * playbackRate;
+        lastPlayTs = performance.now();
+        playbackRate = next;
+      } else {
+        playbackRate = next;
+      }
+      postMsg({ type: 'speed', speed: playbackRate });
     }
   };
 

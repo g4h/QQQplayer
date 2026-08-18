@@ -20,11 +20,12 @@ public sealed class MediaLibraryService : IAsyncDisposable
     private readonly ILogger? _logger;
     private readonly Dictionary<int, FileSystemWatcher> _watchers = new();
     private readonly SemaphoreSlim _scanGate = new(1, 1);
+    private readonly SemaphoreSlim _watcherWriteGate = new(1, 1);
     private readonly Dictionary<string, CancellationTokenSource> _debounce = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _debounceLock = new();
     private CancellationTokenSource? _thumbCts;
     private CancellationTokenSource? _changedCts;
-    private volatile bool _thumbsRunning;
+    private int _thumbsRunning;
 
     /// <summary>Raised when the library content changed (scan or watcher event).</summary>
     public event EventHandler? LibraryChanged;
@@ -55,34 +56,64 @@ public sealed class MediaLibraryService : IAsyncDisposable
     {
         await using var db = _dbFactory();
         var libraries = await db.Libraries.AsNoTracking().Include(l => l.Folders).OrderBy(l => l.Id).ToListAsync(ct);
-        var result = new List<LibrarySummary>();
+        if (libraries.Count == 0) return new List<LibrarySummary>();
 
-        foreach (var lib in libraries)
-        {
-            var mediaCount = await db.MediaFiles.CountAsync(m => m.LibraryId == lib.Id, ct);
-            var folderCount = lib.Folders?.Count ?? 0;
-            var totalDuration = await db.MediaFiles
-                .Where(m => m.LibraryId == lib.Id && m.Duration != null)
-                .SumAsync(m => m.Duration!.Value, ct);
+        var allActiveFolders = await db.LibraryFolders.AsNoTracking().Where(f => f.IsActive).ToListAsync(ct);
+        var allHidden = await db.HiddenFolders.AsNoTracking().ToListAsync(ct);
+        var hiddenByLib = allHidden.GroupBy(h => h.LibraryId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase));
 
-            var cwRows = await db.MediaFiles.AsNoTracking()
+        var stats = await db.MediaFiles.AsNoTracking()
+            .GroupBy(m => m.LibraryId)
+            .Select(g => new
+            {
+                LibraryId = g.Key,
+                Count = g.Count(),
+                TotalDuration = g.Where(x => x.Duration != null).Sum(x => x.Duration!.Value)
+            })
+            .ToDictionaryAsync(x => x.LibraryId, ct);
+
+        var resumeRows = continueWatchingTake <= 0
+            ? new List<MediaFile>()
+            : await db.MediaFiles.AsNoTracking()
                 .Include(x => x.History)
                 .Include(x => x.Thumbnail)
-                .Where(x => x.LibraryId == lib.Id && x.History != null && !x.History.Completed)
+                .Where(x => x.History != null && !x.History.Completed &&
+                    x.History.Position >= ResumePolicy.MinResumePositionSeconds &&
+                    (x.History.Duration <= 0 ||
+                     x.History.Duration - x.History.Position > ResumePolicy.EndToleranceSeconds))
                 .OrderByDescending(x => x.History!.LastPlayedAt)
-                .Take(continueWatchingTake * 2)
                 .ToListAsync(ct);
 
-            var cwItems = cwRows
-                .Where(m => ResumePolicy.GetResumePoint(m.History!.Position, m.History.Duration, m.History.Completed) is not null)
-                .Take(continueWatchingTake)
-                .Select(ToItem)
-                .ToList();
+        var resumeByLibrary = resumeRows
+            .GroupBy(x => x.LibraryId)
+            .ToDictionary(g => g.Key, g =>
+            {
+                var libFolders = allActiveFolders.Where(f => f.LibraryId == g.Key).ToList();
+                hiddenByLib.TryGetValue(g.Key, out var hidden);
+                var valid = new List<MediaFile>();
+                foreach (var r in g)
+                {
+                    if (FindOwner(r.Path, libFolders) is null) continue;
+                    if (hidden is not null && (IsHiddenPath(r.Path, hidden) || IsHiddenPath(r.Directory, hidden))) continue;
+                    valid.Add(r);
+                    if (valid.Count >= continueWatchingTake) break;
+                }
+                return valid.Select(ToItem).ToList();
+            });
 
-            result.Add(new LibrarySummary(lib.Id, lib.Name, mediaCount, folderCount, totalDuration, cwItems));
-        }
-
-        return result;
+        return libraries.Select(lib =>
+        {
+            stats.TryGetValue(lib.Id, out var stat);
+            resumeByLibrary.TryGetValue(lib.Id, out var continueWatching);
+            return new LibrarySummary(
+                lib.Id,
+                lib.Name,
+                stat?.Count ?? 0,
+                lib.Folders?.Count ?? 0,
+                stat?.TotalDuration ?? 0,
+                continueWatching ?? new List<LibraryItem>());
+        }).ToList();
     }
 
     public async Task<Library?> AddLibraryAsync(string name, CancellationToken ct = default)
@@ -116,9 +147,21 @@ public sealed class MediaLibraryService : IAsyncDisposable
         foreach (var folder in library.Folders) StopWatcher(folder.Id);
 
         var media = await db.MediaFiles.Where(x => x.LibraryId == id).ToListAsync(ct);
+        var mediaIds = media.Select(x => x.Id).ToArray();
+        if (mediaIds.Length > 0)
+        {
+            var histories = await db.PlaybackHistories.Where(h => mediaIds.Contains(h.MediaId)).ToListAsync(ct);
+            if (histories.Count > 0) db.PlaybackHistories.RemoveRange(histories);
+        }
         db.MediaFiles.RemoveRange(media);
+        db.FavoriteFolders.RemoveRange(db.FavoriteFolders.Where(x => x.LibraryId == id));
+        db.HiddenFolders.RemoveRange(db.HiddenFolders.Where(x => x.LibraryId == id));
         db.Libraries.Remove(library);
         await db.SaveChangesAsync(ct);
+        if (mediaIds.Length > 0)
+        {
+            _thumbnails.DeleteCacheFiles(mediaIds);
+        }
         NotifyLibraryChanged();
     }
 
@@ -143,37 +186,91 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
     public async Task<LibraryFolder?> AddFolderAsync(int libraryId, string path, bool recursive = true, CancellationToken ct = default)
     {
-        var full = System.IO.Path.GetFullPath(path);
+        var full = NormalizeDirectory(path);
         if (!Directory.Exists(full)) return null;
 
         await using var db = _dbFactory();
-        var existing = await db.LibraryFolders.FirstOrDefaultAsync(x => x.Path == full, ct);
+        var folders = await db.LibraryFolders.AsNoTracking().ToListAsync(ct);
+        var existing = folders.FirstOrDefault(x => x.LibraryId == libraryId &&
+            x.Path.Equals(full, StringComparison.OrdinalIgnoreCase));
         if (existing is not null) return existing;
 
-        var folder = new LibraryFolder { LibraryId = libraryId, Path = full, Recursive = recursive, IsActive = true, AddedAt = DateTime.Now };
+        if (folders.Any(x => x.LibraryId != libraryId && FolderScopesOverlap(x.Path, x.Recursive, full, recursive)))
+        {
+            _logger?.LogWarning("Folder {Path} overlaps a folder assigned to another library", full);
+            return null;
+        }
+
+        var folder = new LibraryFolder
+        {
+            LibraryId = libraryId,
+            Path = full,
+            Recursive = recursive,
+            IsActive = true,
+            AddedAt = DateTime.Now
+        };
         db.LibraryFolders.Add(folder);
         await db.SaveChangesAsync(ct);
 
         await StartWatcherAsync(folder, ct);
-        _logger?.LogInformation("Library folder added: {Path}", full);
+        _logger?.LogInformation("Library folder added: {Path} for Library {LibId}", full, libraryId);
         return folder;
     }
 
     public async Task RemoveFolderAsync(int id, CancellationToken ct = default)
     {
+        StopWatcher(id);
         await using var db = _dbFactory();
         var folder = await db.LibraryFolders.FindAsync(new object?[] { id }, ct);
         if (folder is null) return;
 
-        var prefix = folder.Path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
-        var media = await db.MediaFiles
-            .Where(x => x.LibraryId == folder.LibraryId && (x.Path.StartsWith(prefix) || x.Path == folder.Path))
+        var remainingFolders = await db.LibraryFolders.AsNoTracking()
+            .Where(x => x.Id != id && x.IsActive)
             .ToListAsync(ct);
-        db.MediaFiles.RemoveRange(media);
+
+        var folderNorm = NormalizeDirectory(folder.Path);
+        var folderPrefix = folderNorm.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+
+        var media = await db.MediaFiles
+            .Where(x => x.LibraryFolderId == id || (x.LibraryId == folder.LibraryId && (x.Path.StartsWith(folderPrefix) || x.Directory == folderNorm)))
+            .ToListAsync(ct);
+
+        var removed = new List<MediaFile>();
+        foreach (var item in media)
+        {
+            var owner = FindOwner(item.Path, remainingFolders);
+            if (owner is null)
+            {
+                removed.Add(item);
+            }
+            else
+            {
+                item.LibraryFolderId = owner.Id;
+                item.LibraryId = owner.LibraryId;
+            }
+        }
+
+        var removedIds = removed.Select(x => x.Id).ToArray();
+        if (removed.Count > 0)
+        {
+            var histories = await db.PlaybackHistories.Where(h => removedIds.Contains(h.MediaId)).ToListAsync(ct);
+            if (histories.Count > 0) db.PlaybackHistories.RemoveRange(histories);
+            db.MediaFiles.RemoveRange(removed);
+        }
+
+        db.FavoriteFolders.RemoveRange(db.FavoriteFolders.Where(x => x.LibraryId == folder.LibraryId &&
+            (x.Path == folderNorm || x.Path.StartsWith(folderPrefix))));
+        db.HiddenFolders.RemoveRange(db.HiddenFolders.Where(x => x.LibraryId == folder.LibraryId &&
+            (x.Path == folderNorm || x.Path.StartsWith(folderPrefix))));
+
         db.LibraryFolders.Remove(folder);
         await db.SaveChangesAsync(ct);
 
-        StopWatcher(id);
+        if (removedIds.Length > 0)
+        {
+            _thumbnails.DeleteCacheFiles(removedIds);
+        }
+
         _logger?.LogInformation("Library folder removed: {Path}", folder.Path);
         NotifyLibraryChanged();
     }
@@ -269,13 +366,106 @@ public sealed class MediaLibraryService : IAsyncDisposable
         var media = await db.MediaFiles
             .Where(x => x.LibraryId == libraryId && (x.Path.StartsWith(prefix) || x.Directory == full))
             .ToListAsync(ct);
-        if (media.Count > 0) db.MediaFiles.RemoveRange(media);
+        var mediaIds = media.Select(x => x.Id).ToArray();
+        if (media.Count > 0)
+        {
+            var histories = await db.PlaybackHistories.Where(h => mediaIds.Contains(h.MediaId)).ToListAsync(ct);
+            if (histories.Count > 0) db.PlaybackHistories.RemoveRange(histories);
+            db.MediaFiles.RemoveRange(media);
+        }
 
         if (!await db.HiddenFolders.AnyAsync(x => x.LibraryId == libraryId && x.Path == full, ct))
             db.HiddenFolders.Add(new HiddenFolder { LibraryId = libraryId, Path = full, HiddenAt = DateTime.Now });
 
+        db.FavoriteFolders.RemoveRange(db.FavoriteFolders.Where(x => x.LibraryId == libraryId &&
+            (x.Path == full || x.Path.StartsWith(prefix))));
         await db.SaveChangesAsync(ct);
+        if (mediaIds.Length > 0)
+        {
+            _thumbnails.DeleteCacheFiles(mediaIds);
+        }
         NotifyLibraryChanged();
+    }
+
+    /// <summary>
+    /// Cleans up any orphaned MediaFiles that do not belong to an active LibraryFolder,
+    /// cleans up orphan PlaybackHistory records, and ensures MediaFiles have their correct LibraryFolderId.
+    /// </summary>
+    public async Task<int> CleanupOrphanFilesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = _dbFactory();
+            var activeFolders = await db.LibraryFolders.AsNoTracking().Where(f => f.IsActive).ToListAsync(ct);
+            var allMedia = await db.MediaFiles.ToListAsync(ct);
+            if (allMedia.Count == 0 && activeFolders.Count == 0)
+            {
+                var mediaIdsInDb = await db.MediaFiles.Select(m => m.Id).ToListAsync(ct);
+                var orphanHistories = await db.PlaybackHistories.Where(h => !mediaIdsInDb.Contains(h.MediaId)).ToListAsync(ct);
+                if (orphanHistories.Count > 0)
+                {
+                    db.PlaybackHistories.RemoveRange(orphanHistories);
+                    await db.SaveChangesAsync(ct);
+                }
+                return 0;
+            }
+
+            var removed = new List<MediaFile>();
+            var modified = false;
+
+            foreach (var media in allMedia)
+            {
+                var owner = FindOwner(media.Path, activeFolders);
+                if (owner is null)
+                {
+                    removed.Add(media);
+                }
+                else
+                {
+                    if (media.LibraryFolderId != owner.Id || media.LibraryId != owner.LibraryId)
+                    {
+                        media.LibraryFolderId = owner.Id;
+                        media.LibraryId = owner.LibraryId;
+                        modified = true;
+                    }
+                }
+            }
+
+            var removedIds = removed.Select(x => x.Id).ToArray();
+            if (removed.Count > 0)
+            {
+                var histories = await db.PlaybackHistories.Where(h => removedIds.Contains(h.MediaId)).ToListAsync(ct);
+                if (histories.Count > 0) db.PlaybackHistories.RemoveRange(histories);
+                db.MediaFiles.RemoveRange(removed);
+                modified = true;
+            }
+
+            var remainingMediaIds = allMedia.Except(removed).Select(m => m.Id).ToHashSet();
+            var extraHistories = await db.PlaybackHistories.Where(h => !remainingMediaIds.Contains(h.MediaId)).ToListAsync(ct);
+            if (extraHistories.Count > 0)
+            {
+                db.PlaybackHistories.RemoveRange(extraHistories);
+                modified = true;
+            }
+
+            if (modified)
+            {
+                await db.SaveChangesAsync(ct);
+                if (removedIds.Length > 0)
+                {
+                    _thumbnails.DeleteCacheFiles(removedIds);
+                }
+                _logger?.LogInformation("Orphan media cleanup completed: removed {Count} orphan files", removed.Count);
+                NotifyLibraryChanged();
+            }
+
+            return removed.Count;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to perform orphan media cleanup");
+            return 0;
+        }
     }
 
     public static bool IsHiddenPath(string path, IReadOnlyCollection<string> hidden)
@@ -379,18 +569,22 @@ public sealed class MediaLibraryService : IAsyncDisposable
             if (favorites.Count == 0) return new List<FavoriteFolderSummary>();
 
             var libraries = await db.Libraries.AsNoTracking().ToDictionaryAsync(l => l.Id, l => l.Name, ct);
-            var results = new List<FavoriteFolderSummary>();
+            var allMedia = await db.MediaFiles.AsNoTracking()
+                .Select(m => new { m.Path, m.Directory }).ToListAsync(ct);
 
+            var results = new List<FavoriteFolderSummary>();
             foreach (var fav in favorites)
             {
-                var libName = libraries.TryGetValue(fav.LibraryId, out var ln) ? ln : "本地媒体库";
                 var prefix = fav.Path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
-                var count = await db.MediaFiles.CountAsync(m => m.Path.StartsWith(prefix) || m.Directory == fav.Path, ct);
-
+                var count = 0;
+                foreach (var m in allMedia)
+                {
+                    if (m.Directory == fav.Path || m.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) count++;
+                }
                 results.Add(new FavoriteFolderSummary(
                     fav.Id,
                     fav.LibraryId,
-                    libName,
+                    libraries.TryGetValue(fav.LibraryId, out var ln) ? ln : "本地媒体库",
                     fav.Path,
                     string.IsNullOrWhiteSpace(fav.Name) ? System.IO.Path.GetFileName(fav.Path.TrimEnd('\\', '/')) : fav.Name,
                     count,
@@ -441,7 +635,6 @@ public sealed class MediaLibraryService : IAsyncDisposable
     /// <summary>All library rows merged with history progress and thumbnail paths.</summary>
     public Task<List<LibraryItem>> GetLibraryItemsAsync(CancellationToken ct = default) =>
         GetLibraryItemsAsync(libraryId: 0, ct);
-
     public async Task<List<LibraryItem>> GetLibraryItemsAsync(int libraryId, CancellationToken ct = default)
     {
         await using var db = _dbFactory();
@@ -451,7 +644,8 @@ public sealed class MediaLibraryService : IAsyncDisposable
             .AsQueryable();
         if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
 
-        var rows = await query.OrderBy(x => x.FileName).ToListAsync(ct);
+        var rows = await query.ToListAsync(ct);
+        rows.Sort((a, b) => NaturalStringComparer.Instance.Compare(a.FileName, b.FileName));
         return rows.Select(ToItem).ToList();
     }
 
@@ -467,17 +661,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
         if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
 
         var rows = await query.ToListAsync(ct);
-        if (rows.Count == 0)
-        {
-            var lower = dir.ToLowerInvariant();
-            query = db.MediaFiles.AsNoTracking()
-                .Include(x => x.History)
-                .Include(x => x.Thumbnail)
-                .Where(x => x.Directory.ToLower() == lower);
-            if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
-            rows = await query.ToListAsync(ct);
-        }
-
+        rows.Sort((a, b) => NaturalStringComparer.Instance.Compare(a.FileName, b.FileName));
         return rows.Select(ToItem).ToList();
     }
 
@@ -491,28 +675,49 @@ public sealed class MediaLibraryService : IAsyncDisposable
             .Include(x => x.History)
             .Include(x => x.Thumbnail)
             .Where(x => x.LibraryId == libraryId && (x.FileName.Contains(q) || x.Path.Contains(q)))
-            .OrderBy(x => x.FileName)
             .Take(200)
             .ToListAsync(ct);
+        rows.Sort((a, b) => NaturalStringComparer.Instance.Compare(a.FileName, b.FileName));
         return rows.Select(ToItem).ToList();
     }
 
     public async Task<List<LibraryItem>> GetContinueWatchingAsync(int libraryId, int take = 16, CancellationToken ct = default)
     {
         await using var db = _dbFactory();
+        var folders = await db.LibraryFolders.AsNoTracking()
+            .Where(f => f.LibraryId == libraryId && f.IsActive)
+            .ToListAsync(ct);
+        if (folders.Count == 0) return new List<LibraryItem>();
+
+        var hidden = await GetHiddenPathsAsync(libraryId, ct);
+
         var rows = await db.MediaFiles.AsNoTracking()
             .Include(x => x.History)
             .Include(x => x.Thumbnail)
-            .Where(x => x.LibraryId == libraryId && x.History != null && !x.History.Completed)
+            .Where(x => x.LibraryId == libraryId && x.History != null && !x.History.Completed &&
+                x.History.Position >= ResumePolicy.MinResumePositionSeconds &&
+                (x.History.Duration <= 0 || x.History.Duration - x.History.Position > ResumePolicy.EndToleranceSeconds))
             .OrderByDescending(x => x.History!.LastPlayedAt)
-            .Take(take * 2)
             .ToListAsync(ct);
 
-        return rows
-            .Where(m => ResumePolicy.GetResumePoint(m.History!.Position, m.History.Duration, m.History.Completed) is not null)
-            .Take(take)
-            .Select(ToItem)
-            .ToList();
+        var valid = new List<MediaFile>();
+        foreach (var r in rows)
+        {
+            if (FindOwner(r.Path, folders) is null) continue;
+            if (IsHiddenPath(r.Path, hidden) || IsHiddenPath(r.Directory, hidden)) continue;
+            valid.Add(r);
+            if (valid.Count >= take) break;
+        }
+
+        return valid.Select(ToItem).ToList();
+    }
+
+
+    public async Task SetMediaCompletedAsync(int mediaId, bool completed, double duration = 0, CancellationToken ct = default)
+    {
+        var history = new PlaybackHistoryService(_dbFactory);
+        await history.SetCompletedAsync(mediaId, completed, duration, ct);
+        NotifyLibraryChanged();
     }
 
     public async Task<MediaFile?> GetMediaAsync(int id, CancellationToken ct = default)
@@ -524,11 +729,9 @@ public sealed class MediaLibraryService : IAsyncDisposable
     public async Task<MediaFile?> GetMediaByPathAsync(string path, CancellationToken ct = default)
     {
         var full = System.IO.Path.GetFullPath(path);
+        var key = NormalizeFileKey(full);
         await using var db = _dbFactory();
-        var media = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Path == full, ct);
-        if (media is not null) return media;
-        var lower = full.ToLowerInvariant();
-        return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Path.ToLower() == lower, ct);
+        return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.PathKey == key, ct);
     }
 
     /// <summary>Previous/next file in the same directory, ordered naturally by file name.</summary>
@@ -615,6 +818,43 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
     }
 
+    /// <summary>Returns the natural-sorted supported media queue for the current file's directory.</summary>
+    public async Task<List<MediaFile>> GetPlaybackQueueAsync(string currentFilePath, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(currentFilePath)) return new List<MediaFile>();
+        try
+        {
+            var fullPath = Path.GetFullPath(currentFilePath);
+            var directory = Path.GetDirectoryName(fullPath);
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return new List<MediaFile>();
+
+            var files = Directory.EnumerateFiles(directory)
+                .Where(MediaFilePolicy.IsSupportedFile)
+                .OrderBy(f => Path.GetFileName(f), NaturalStringComparer.Instance)
+                .ToList();
+
+            var result = new List<MediaFile>(files.Count);
+            foreach (var file in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                var media = await GetMediaByPathAsync(file, ct);
+                result.Add(media ?? new MediaFile
+                {
+                    Id = 0,
+                    Path = file,
+                    FileName = Path.GetFileName(file),
+                    Ext = Path.GetExtension(file)
+                });
+            }
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to build playback queue for {Path}", currentFilePath);
+            return new List<MediaFile>();
+        }
+    }
+
     private static LibraryItem ToItem(MediaFile m)
     {
         var fraction = m.History is null
@@ -624,6 +864,18 @@ public sealed class MediaLibraryService : IAsyncDisposable
         return new LibraryItem(
             m.Id, m.Path, m.FileName, TitleCleaner.Clean(m.FileName), m.Ext,
             m.Duration, m.Width, m.Height, fraction, m.History?.Completed ?? false, thumbPath);
+    }
+
+    private static string NormalizeFileKey(string path)
+    {
+        try
+        {
+            return NormalizeDirectory(path).Replace('/', '\\').ToLowerInvariant();
+        }
+        catch
+        {
+            return path.Replace('/', '\\').ToLowerInvariant();
+        }
     }
 
     private static string NormalizeDirectory(string directoryPath)
@@ -638,6 +890,38 @@ public sealed class MediaLibraryService : IAsyncDisposable
             return directoryPath.TrimEnd('\\', '/');
         }
     }
+
+    private static LibraryFolder? FindOwner(string filePath, IEnumerable<LibraryFolder> folders)
+    {
+        var directory = ParentDirectory(filePath);
+        return folders
+            .Where(folder => folder.IsActive && FolderContainsFile(folder.Path, folder.Recursive, filePath, directory))
+            .OrderByDescending(folder => NormalizeDirectory(folder.Path).Length)
+            .ThenBy(folder => folder.Id)
+            .FirstOrDefault();
+    }
+
+    private static bool FolderContainsFile(string folderPath, bool recursive, string filePath, string fileDirectory)
+    {
+        var root = NormalizeDirectory(folderPath).Replace('/', '\\');
+        var normFile = NormalizeDirectory(filePath).Replace('/', '\\');
+        var normDir = NormalizeDirectory(fileDirectory).Replace('/', '\\');
+        if (normDir.Equals(root, StringComparison.OrdinalIgnoreCase)) return true;
+        if (recursive)
+            return normFile.StartsWith(root.TrimEnd('\\') + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    private static bool FolderScopesOverlap(string firstPath, bool firstRecursive, string secondPath, bool secondRecursive)
+    {
+        var first = NormalizeDirectory(firstPath);
+        var second = NormalizeDirectory(secondPath);
+        if (first.Equals(second, StringComparison.OrdinalIgnoreCase)) return true;
+        return firstRecursive && IsDescendant(second, first) || secondRecursive && IsDescendant(first, second);
+    }
+
+    private static bool IsDescendant(string candidate, string parent) =>
+        candidate.StartsWith(parent + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     // ---------- Scanning ----------
 
@@ -680,14 +964,33 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
     private async Task ScanFolderInternalAsync(LibraryFolder folder, CancellationToken ct)
     {
-        var files = EnumerateMediaFiles(folder.Path, folder.Recursive).ToList();
-        var prefix = folder.Path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
-
         await using var db = _dbFactory();
-        var existing = await db.MediaFiles
-            .Where(x => x.LibraryId == folder.LibraryId && (x.Path.StartsWith(prefix) || x.Path == folder.Path))
-            .ToListAsync(ct);
+        var activeFolders = await db.LibraryFolders.AsNoTracking().Where(x => x.IsActive).ToListAsync(ct);
+        var files = EnumerateMediaFiles(folder.Path, folder.Recursive)
+            .Where(path => FindOwner(path, activeFolders)?.Id == folder.Id)
+            .ToList();
+        var existing = await db.MediaFiles.Where(x => x.LibraryFolderId == folder.Id).ToListAsync(ct);
         var byPath = existing.ToDictionary(x => x.Path, StringComparer.OrdinalIgnoreCase);
+
+        // Pre-probe files that need metadata in parallel (new or previously unprobed).
+        var probeResults = new Dictionary<string, MediaProbeResult>(StringComparer.OrdinalIgnoreCase);
+        if (_probe is not null)
+        {
+            var toProbe = files
+                .Where(f => byPath.GetValueOrDefault(f)?.Duration is null)
+                .Where(f => !string.Equals(System.IO.Path.GetExtension(f), ".swf", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (toProbe.Count > 0)
+            {
+                await Parallel.ForEachAsync(toProbe,
+                    new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct },
+                    async (f, token) =>
+                    {
+                        var result = await _probe.ProbeAsync(f, token);
+                        if (result is not null) lock (probeResults) probeResults[f] = result;
+                    });
+            }
+        }
 
         var onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var done = 0;
@@ -697,21 +1000,41 @@ public sealed class MediaLibraryService : IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             onDisk.Add(file);
             ScanProgress?.Invoke(done, files.Count, file);
-
             if (!TryReadFileInfo(file, out var fi))
             {
                 done++;
                 continue;
             }
 
-            if (byPath.TryGetValue(file, out var media))
+            var media = byPath.GetValueOrDefault(file);
+            if (media is null)
+            {
+                media = await db.MediaFiles.FirstOrDefaultAsync(x => x.PathKey == NormalizeFileKey(file), ct);
+                if (media is not null)
+                {
+                    var owner = FindOwner(media.Path, activeFolders);
+                    if (owner?.Id != folder.Id)
+                    {
+                        done++;
+                        continue;
+                    }
+                    byPath[file] = media;
+                }
+            }
+
+            bool fileContentChanged = false;
+            if (media is not null)
             {
                 if (media.ModifiedAt is { } mod && Math.Abs((mod - fi.LastWriteTimeUtc).TotalSeconds) < 2 &&
-                    media.Size == fi.Length && media.Duration is not null)
+                    media.Size == fi.Length && media.Duration is not null && media.PathKey == NormalizeFileKey(file))
                 {
-                    if (media.LibraryId != folder.LibraryId || string.IsNullOrEmpty(media.Directory))
+                    if (media.LibraryId != folder.LibraryId || media.LibraryFolderId != folder.Id ||
+                        string.IsNullOrEmpty(media.Directory) || media.PathKey != NormalizeFileKey(file))
                     {
+                        media.Path = file;
+                        media.PathKey = NormalizeFileKey(file);
                         media.LibraryId = folder.LibraryId;
+                        media.LibraryFolderId = folder.Id;
                         media.Directory = ParentDirectory(file);
                         dirty++;
                     }
@@ -721,11 +1044,18 @@ public sealed class MediaLibraryService : IAsyncDisposable
                 media.FileName = fi.Name;
                 media.Ext = fi.Extension;
                 media.Size = fi.Length;
+                media.Duration = null;
+                media.Width = null;
+                media.Height = null;
+                media.VideoCodec = null;
+                media.AudioCodec = null;
+                fileContentChanged = true;
             }
             else
             {
                 media = new MediaFile
                 {
+                    PathKey = NormalizeFileKey(file),
                     Path = file,
                     FileName = fi.Name,
                     Ext = fi.Extension,
@@ -736,9 +1066,13 @@ public sealed class MediaLibraryService : IAsyncDisposable
                 byPath[file] = media;
             }
 
+            media.PathKey = NormalizeFileKey(file);
             media.ModifiedAt = fi.LastWriteTimeUtc;
             media.LibraryId = folder.LibraryId;
+            media.LibraryFolderId = folder.Id;
             media.Directory = ParentDirectory(file);
+            if (fileContentChanged && media.Id > 0)
+                await _thumbnails.InvalidateThumbnailAsync(media.Id, ct);
 
             if (media.Duration is null)
             {
@@ -754,17 +1088,13 @@ public sealed class MediaLibraryService : IAsyncDisposable
                         media.AudioCodec = swf.AudioCodec;
                     }
                 }
-                else if (_probe is not null)
+                else if (probeResults.TryGetValue(file, out var probe) && probe is not null)
                 {
-                    var probe = await _probe.ProbeAsync(file, ct);
-                    if (probe is not null)
-                    {
-                        media.Duration = probe.Duration;
-                        media.Width = probe.Width;
-                        media.Height = probe.Height;
-                        media.VideoCodec = probe.VideoCodec;
-                        media.AudioCodec = probe.AudioCodec;
-                    }
+                    media.Duration = probe.Duration;
+                    media.Width = probe.Width;
+                    media.Height = probe.Height;
+                    media.VideoCodec = probe.VideoCodec;
+                    media.AudioCodec = probe.AudioCodec;
                 }
             }
 
@@ -778,6 +1108,8 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
 
         var removed = existing.Where(m => !onDisk.Contains(m.Path)).ToList();
+        foreach (var item in removed)
+            await _thumbnails.DeleteThumbnailForMediaAsync(item.Id, ct);
         if (removed.Count > 0) db.MediaFiles.RemoveRange(removed);
         if (dirty > 0 || removed.Count > 0) await db.SaveChangesAsync(ct);
 
@@ -791,8 +1123,8 @@ public sealed class MediaLibraryService : IAsyncDisposable
     public void StartBackgroundThumbnailGeneration()
     {
         if (_extractor is null) return;
-        if (_thumbsRunning) return;
-        _thumbsRunning = true;
+        if (Interlocked.CompareExchange(ref _thumbsRunning, 1, 0) != 0) return;
+        _thumbCts?.Dispose();
         _thumbCts = new CancellationTokenSource();
         _ = Task.Run(() => GenerateMissingThumbnailsAsync(_thumbCts.Token));
     }
@@ -800,32 +1132,39 @@ public sealed class MediaLibraryService : IAsyncDisposable
     private async Task GenerateMissingThumbnailsAsync(CancellationToken ct)
     {
         var batch = 0;
+        var retryCutoff = DateTime.UtcNow.AddMinutes(-5);
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                int? id = null;
-                string path = string.Empty;
+                List<(int Id, string Path)> candidates;
                 await using (var db = _dbFactory())
                 {
-                    var media = await db.MediaFiles
-                        .Where(m => m.Thumbnail == null)
+                    var rows = await db.MediaFiles.AsNoTracking()
+                        .Where(m => m.Thumbnail == null || (m.Thumbnail.Source == "failed" && m.Thumbnail.CreatedAt < retryCutoff))
                         .OrderBy(m => m.Id)
-                        .FirstOrDefaultAsync(ct);
-                    if (media is null) break;
-                    id = media.Id;
-                    path = media.Path;
+                        .Take(8)
+                        .Select(m => new { m.Id, m.Path })
+                        .ToListAsync(ct);
+                    candidates = rows.Select(r => (r.Id, r.Path)).ToList();
                 }
-                if (id is not { } mid) break;
+                if (candidates.Count == 0) break;
 
-                if (!File.Exists(path))
-                {
-                    await RemoveFileAsync(path, ct);
-                    continue;
-                }
+                await Parallel.ForEachAsync(candidates, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct },
+                    async (c, token) =>
+                    {
+                        if (!File.Exists(c.Path))
+                        {
+                            await RemoveFileAsync(c.Path, token);
+                        }
+                        else
+                        {
+                            try { await _thumbnails.EnsureThumbnailAsync(c.Id, c.Path, _extractor, token); }
+                            catch (Exception ex) { _logger?.LogWarning(ex, "Thumbnail generation failed for media {MediaId}", c.Id); }
+                        }
+                    });
 
-                await _thumbnails.EnsureThumbnailAsync(mid, path, _extractor, ct);
-                batch++;
+                batch += candidates.Count;
                 if (batch % 20 == 0) NotifyLibraryChanged();
             }
         }
@@ -835,7 +1174,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
         finally
         {
-            _thumbsRunning = false;
+            Interlocked.Exchange(ref _thumbsRunning, 0);
             NotifyLibraryChanged();
         }
     }
@@ -887,19 +1226,22 @@ public sealed class MediaLibraryService : IAsyncDisposable
     {
         if (!MediaFilePolicy.IsSupportedFile(path) || !File.Exists(path)) return;
         if (!TryReadFileInfo(path, out var fi)) return;
-
-        if (libraryId == 0) libraryId = await ResolveLibraryIdAsync(path, ct);
-
         await using var db = _dbFactory();
-        var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.Path == path, ct);
+        var folders = await db.LibraryFolders.AsNoTracking().Where(x => x.IsActive).ToListAsync(ct);
+        var owner = FindOwner(path, folders);
+        if (owner is null || (libraryId != 0 && owner.LibraryId != libraryId)) return;
 
-        if (media is not null &&
-            media.ModifiedAt is { } mod && Math.Abs((mod - fi.LastWriteTimeUtc).TotalSeconds) < 2 &&
-            media.Size == fi.Length)
+        var pathKey = NormalizeFileKey(path);
+        var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.PathKey == pathKey, ct);
+        if (media is not null && media.ModifiedAt is { } mod &&
+            Math.Abs((mod - fi.LastWriteTimeUtc).TotalSeconds) < 2 && media.Size == fi.Length && media.Duration is not null)
         {
-            if (libraryId != 0 && media.LibraryId == 0)
+            if (media.LibraryId != owner.LibraryId || media.LibraryFolderId != owner.Id || string.IsNullOrEmpty(media.Directory))
             {
-                media.LibraryId = libraryId;
+                media.Path = path;
+                media.PathKey = pathKey;
+                media.LibraryId = owner.LibraryId;
+                media.LibraryFolderId = owner.Id;
                 media.Directory = ParentDirectory(path);
                 await db.SaveChangesAsync(ct);
             }
@@ -908,29 +1250,33 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
         if (media is null)
         {
-            media = new MediaFile
-            {
-                Path = path,
-                FileName = fi.Name,
-                Ext = fi.Extension,
-                Size = fi.Length,
-                AddedAt = DateTime.Now
-            };
+            media = new MediaFile { Path = path, PathKey = pathKey, FileName = fi.Name, Ext = fi.Extension, Size = fi.Length, AddedAt = DateTime.Now };
             db.MediaFiles.Add(media);
         }
         else
         {
+            media.Path = path;
+            media.PathKey = pathKey;
             media.FileName = fi.Name;
             media.Ext = fi.Extension;
             media.Size = fi.Length;
+            media.Duration = null;
+            media.Width = null;
+            media.Height = null;
+            media.VideoCodec = null;
+            media.AudioCodec = null;
+            if (media.Id > 0) await _thumbnails.InvalidateThumbnailAsync(media.Id, ct);
         }
-        media.ModifiedAt = fi.LastWriteTimeUtc;
-        media.LibraryId = libraryId;
-        media.Directory = ParentDirectory(path);
 
-        if (media.Duration is null && _probe is not null)
+        media.ModifiedAt = fi.LastWriteTimeUtc;
+        media.LibraryId = owner.LibraryId;
+        media.LibraryFolderId = owner.Id;
+        media.Directory = ParentDirectory(path);
+        if (media.Duration is null)
         {
-            var probe = await _probe.ProbeAsync(path, ct);
+            var probe = string.Equals(media.Ext, ".swf", StringComparison.OrdinalIgnoreCase)
+                ? SwfProbe.Probe(path, _logger)
+                : _probe is null ? null : await _probe.ProbeAsync(path, ct);
             if (probe is not null)
             {
                 media.Duration = probe.Duration;
@@ -940,15 +1286,15 @@ public sealed class MediaLibraryService : IAsyncDisposable
                 media.AudioCodec = probe.AudioCodec;
             }
         }
-
         await db.SaveChangesAsync(ct);
     }
 
     public async Task RemoveFileAsync(string path, CancellationToken ct = default)
     {
         await using var db = _dbFactory();
-        var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.Path == path, ct);
+        var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.PathKey == NormalizeFileKey(path), ct);
         if (media is null) return;
+        await _thumbnails.DeleteThumbnailForMediaAsync(media.Id, ct);
         db.MediaFiles.Remove(media);
         await db.SaveChangesAsync(ct);
     }
@@ -956,17 +1302,30 @@ public sealed class MediaLibraryService : IAsyncDisposable
     public async Task RenameFileAsync(string oldPath, string newPath, CancellationToken ct = default)
     {
         await using var db = _dbFactory();
-        var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.Path == oldPath, ct);
+        var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.PathKey == NormalizeFileKey(oldPath), ct);
         if (media is null)
         {
             await UpsertFileAsync(newPath, ct);
             return;
         }
-        media.Path = newPath;
-        media.FileName = System.IO.Path.GetFileName(newPath);
-        media.Ext = System.IO.Path.GetExtension(newPath);
-        media.Directory = ParentDirectory(newPath);
-        media.ModifiedAt = File.Exists(newPath) ? File.GetLastWriteTimeUtc(newPath) : media.ModifiedAt;
+        var folders = await db.LibraryFolders.AsNoTracking().Where(x => x.IsActive).ToListAsync(ct);
+        var owner = FindOwner(newPath, folders);
+        if (owner is null)
+        {
+            await _thumbnails.DeleteThumbnailForMediaAsync(media.Id, ct);
+            db.MediaFiles.Remove(media);
+        }
+        else
+        {
+            media.Path = newPath;
+            media.PathKey = NormalizeFileKey(newPath);
+            media.FileName = System.IO.Path.GetFileName(newPath);
+            media.Ext = System.IO.Path.GetExtension(newPath);
+            media.Directory = ParentDirectory(newPath);
+            media.LibraryId = owner.LibraryId;
+            media.LibraryFolderId = owner.Id;
+            media.ModifiedAt = File.Exists(newPath) ? File.GetLastWriteTimeUtc(newPath) : media.ModifiedAt;
+        }
         await db.SaveChangesAsync(ct);
     }
 
@@ -983,13 +1342,10 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
     private async Task StartWatcherAsync(LibraryFolder folder, CancellationToken ct = default)
     {
-        if (_watchers.ContainsKey(folder.Id)) return;
-        if (!Directory.Exists(folder.Path)) return;
-
+        if (_watchers.ContainsKey(folder.Id) || !Directory.Exists(folder.Path)) return;
         var watcher = new FileSystemWatcher(folder.Path)
         {
             IncludeSubdirectories = folder.Recursive,
-            EnableRaisingEvents = true,
             NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
             InternalBufferSize = 64 * 1024
         };
@@ -998,8 +1354,8 @@ public sealed class MediaLibraryService : IAsyncDisposable
         watcher.Changed += (_, e) => QueueChange(e.FullPath, token => UpsertFileAsync(e.FullPath, libraryId, token));
         watcher.Deleted += (_, e) => QueueChange(e.FullPath, token => RemoveFileAsync(e.FullPath, token));
         watcher.Renamed += (_, e) => QueueChange(e.FullPath, token => RenameFileAsync(e.OldFullPath, e.FullPath, token));
-        watcher.Error += (_, _) => _logger?.LogWarning("FileSystemWatcher error on {Folder}", folder.Path);
-
+        watcher.Error += (_, _) => QueueFolderRescan(folder.Id);
+        watcher.EnableRaisingEvents = true;
         _watchers[folder.Id] = watcher;
         await Task.CompletedTask;
     }
@@ -1023,9 +1379,14 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
     private async Task HandleChangeAsync(string path, Func<CancellationToken, Task> action, CancellationTokenSource cts)
     {
+        var entered = false;
         try
         {
             await Task.Delay(500, cts.Token);
+            if (!path.StartsWith("rescan:", StringComparison.Ordinal))
+                await WaitForFileReadyAsync(path, cts.Token);
+            await _watcherWriteGate.WaitAsync(cts.Token);
+            entered = true;
             await action(cts.Token);
             NotifyLibraryChanged();
         }
@@ -1038,6 +1399,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
         finally
         {
+            if (entered) _watcherWriteGate.Release();
             lock (_debounceLock)
             {
                 if (_debounce.TryGetValue(path, out var cur) && ReferenceEquals(cur, cts))
@@ -1045,6 +1407,47 @@ public sealed class MediaLibraryService : IAsyncDisposable
             }
             cts.Dispose();
         }
+    }
+
+    private static async Task WaitForFileReadyAsync(string path, CancellationToken ct = default)
+    {
+        if (!File.Exists(path)) return;
+        long? previousSize = null;
+        DateTime? previousWrite = null;
+        var stableSamples = 0;
+        for (var i = 0; i < 15; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var info = new FileInfo(path);
+                info.Refresh();
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                if (info.Length > 0 && previousSize == info.Length && previousWrite == info.LastWriteTimeUtc)
+                {
+                    stableSamples++;
+                    if (stableSamples >= 2) return;
+                }
+                else
+                {
+                    stableSamples = 0;
+                }
+                previousSize = info.Length;
+                previousWrite = info.LastWriteTimeUtc;
+            }
+            catch (IOException)
+            {
+                stableSamples = 0;
+            }
+            await Task.Delay(300, ct);
+        }
+        throw new IOException($"File did not become stable: {path}");
+    }
+
+    private void QueueFolderRescan(int folderId)
+    {
+        _logger?.LogWarning("FileSystemWatcher error; scheduling rescan for folder {FolderId}", folderId);
+        QueueChange($"rescan:{folderId}", token => RescanFolderAsync(folderId, token));
     }
 
     private void StopWatcher(int id)
@@ -1078,23 +1481,8 @@ public sealed class MediaLibraryService : IAsyncDisposable
     private async Task<int> ResolveLibraryIdAsync(string path, CancellationToken ct)
     {
         await using var db = _dbFactory();
-        var folders = await db.LibraryFolders.AsNoTracking().ToListAsync(ct);
-        string full;
-        try { full = System.IO.Path.GetFullPath(path); }
-        catch { full = path; }
-
-        LibraryFolder? best = null;
-        foreach (var folder in folders)
-        {
-            var root = folder.Path.TrimEnd('\\', '/');
-            if (!full.Equals(root, StringComparison.OrdinalIgnoreCase) &&
-                !full.StartsWith(root + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            if (best is null || folder.Path.Length > best.Path.Length) best = folder;
-        }
-        return best?.LibraryId ?? 0;
+        var folders = await db.LibraryFolders.AsNoTracking().Where(x => x.IsActive).ToListAsync(ct);
+        return FindOwner(path, folders)?.LibraryId ?? 0;
     }
 
     private static string ParentDirectory(string path)
@@ -1139,5 +1527,6 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
         foreach (var id in _watchers.Keys.ToList()) StopWatcher(id);
         try { _scanGate.Dispose(); } catch { }
+        try { _watcherWriteGate.Dispose(); } catch { }
     }
 }

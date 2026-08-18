@@ -10,6 +10,8 @@ namespace QQPlayer.Core.Jellyfin;
 /// <summary>Jellyfin REST client: auth, browse, images, direct-play URLs, account progress.</summary>
 public sealed class JellyfinClient : IDisposable
 {
+    private static readonly SemaphoreSlim ImageDownloadGate = new(4, 4);
+
     public const string SourceName = "jellyfin";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -22,6 +24,7 @@ public sealed class JellyfinClient : IDisposable
     private readonly ILogger? _logger;
     private readonly object _gate = new();
     private HttpClient? _http;
+    private readonly string _imageCacheDirectory;
     private string _playSessionId = Guid.NewGuid().ToString("N");
 
     public JellyfinProgressStore Progress { get; }
@@ -30,6 +33,7 @@ public sealed class JellyfinClient : IDisposable
     {
         _settings = settings;
         _logger = logger;
+        _imageCacheDirectory = Path.Combine(Path.GetTempPath(), "QQPlayer", "jellyfin-images");
         Progress = new JellyfinProgressStore(this);
         RestoreSession();
     }
@@ -161,20 +165,86 @@ public sealed class JellyfinClient : IDisposable
         return await GetAsync<JellyfinItem>($"/Users/{UserId}/Items/{Uri.EscapeDataString(itemId)}", ct).ConfigureAwait(false);
     }
 
+    /// <summary>Returns the direct-play URL without embedding credentials.</summary>
     public string GetStreamUrl(string itemId, string? mediaSourceId = null)
     {
-        var url = $"{ServerUrl}/Videos/{Uri.EscapeDataString(itemId)}/stream?static=true&api_key={Uri.EscapeDataString(AccessToken)}";
+        var url = $"{ServerUrl}/Videos/{Uri.EscapeDataString(itemId)}/stream?static=true";
         if (!string.IsNullOrEmpty(mediaSourceId))
             url += "&MediaSourceId=" + Uri.EscapeDataString(mediaSourceId);
         return url;
     }
 
+    /// <summary>
+    /// Headers for mpv's http-header-fields option when playing a URL returned by
+    /// <see cref="GetStreamUrl"/>. Apply only to Jellyfin loads and clear for local media.
+    /// </summary>
+    public IReadOnlyList<string> GetPlaybackHttpHeaderFields() =>
+        string.IsNullOrEmpty(AccessToken) ? Array.Empty<string>() : [$"X-Emby-Token: {AccessToken}"];
+
     public Task MarkPlayedAsync(string itemId, CancellationToken ct = default) =>
         PostSessionAsync($"/Users/{UserId}/PlayedItems/{Uri.EscapeDataString(itemId)}", new { }, ct);
 
-    public string GetImageUrl(string itemId, int width = 400)
+    public async Task MarkUnplayedAsync(string itemId, CancellationToken ct = default)
     {
-        return $"{ServerUrl}/Items/{Uri.EscapeDataString(itemId)}/Images/Primary?fillWidth={width}&quality=85&api_key={Uri.EscapeDataString(AccessToken)}";
+        if (!IsConnected || _http is null || string.IsNullOrEmpty(UserId) || string.IsNullOrEmpty(itemId)) return;
+        try
+        {
+            var uri = $"{ServerUrl.TrimEnd('/')}/Users/{UserId}/PlayedItems/{Uri.EscapeDataString(itemId)}";
+            using var req = new HttpRequestMessage(HttpMethod.Delete, uri);
+            ApplyAuthHeader(req, AccessToken);
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to mark item {ItemId} unplayed", itemId);
+        }
+    }
+
+    /// <summary>Returns the image URL without embedding credentials.</summary>
+    public string GetImageUrl(string itemId, int width = 400) =>
+        $"{ServerUrl}/Items/{Uri.EscapeDataString(itemId)}/Images/Primary?fillWidth={width}&quality=85";
+
+    /// <summary>Downloads and caches an authenticated image, returning a local path usable by image controls.</summary>
+    public async Task<string?> GetImagePathAsync(string itemId, int width = 400, CancellationToken ct = default)
+    {
+        if (!IsConnected || _http is null || string.IsNullOrEmpty(itemId)) return null;
+        var identity = ServerUrl + '\n' + UserId + '\n' + itemId + '\n' + width;
+        var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(identity));
+        var path = Path.Combine(_imageCacheDirectory, $"{Convert.ToHexString(hash)}.img");
+        if (File.Exists(path)) return path;
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, GetImageUrl(itemId, width));
+        ApplyAuthHeader(req, AccessToken);
+        await ImageDownloadGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                _logger?.LogWarning("Jellyfin image request failed: {Status}", (int)resp.StatusCode);
+                return null;
+            }
+
+            Directory.CreateDirectory(_imageCacheDirectory);
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await using (var source = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+                await using (var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                                 81920, FileOptions.Asynchronous))
+                    await source.CopyToAsync(destination, ct).ConfigureAwait(false);
+                File.Move(temporary, path, overwrite: true);
+                return path;
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+        }
+        finally
+        {
+            ImageDownloadGate.Release();
+        }
     }
 
     internal string NewPlaySession()
@@ -185,23 +255,57 @@ public sealed class JellyfinClient : IDisposable
 
     internal string PlaySessionId => _playSessionId;
 
-    internal async Task PostSessionAsync(string path, object body, CancellationToken ct)
+    internal async Task<bool> PostSessionAsync(string path, object body, CancellationToken ct)
     {
-        if (!IsConnected || _http is null) return;
-        try
+        if (!IsConnected || _http is null) return false;
+
+        const int maxAttempts = 3;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, Combine(ServerUrl, path));
-            ApplyAuthHeader(req, AccessToken);
-            req.Content = JsonContent.Create(body);
-            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-                _logger?.LogWarning("Jellyfin {Path} failed: {Status}", path, (int)resp.StatusCode);
+            try
+            {
+                var http = _http;
+                if (!IsConnected || http is null) return false;
+                using var req = new HttpRequestMessage(HttpMethod.Post, Combine(ServerUrl, path));
+                ApplyAuthHeader(req, AccessToken);
+                req.Content = JsonContent.Create(body);
+                using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode) return true;
+
+                if (!IsTransient(resp.StatusCode) || attempt == maxAttempts)
+                {
+                    _logger?.LogWarning("Jellyfin {Path} failed: {Status}", path, (int)resp.StatusCode);
+                    return false;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                if (attempt == maxAttempts)
+                {
+                    _logger?.LogWarning(ex, "Jellyfin session post {Path} failed after retries", path);
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Jellyfin session post {Path} failed", path);
+                return false;
+            }
+
+            await Task.Delay(RetryDelay(attempt), ct).ConfigureAwait(false);
         }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "Jellyfin session post {Path} failed", path);
-        }
+        return false;
     }
+
+    private static bool IsTransient(System.Net.HttpStatusCode status) =>
+        status is System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.TooManyRequests ||
+        (int)status >= 500;
+
+    private static TimeSpan RetryDelay(int attempt) => TimeSpan.FromMilliseconds(250 * attempt);
 
     private async Task<T?> GetAsync<T>(string path, CancellationToken ct)
     {
@@ -265,6 +369,7 @@ public sealed class JellyfinClient : IDisposable
 
     public void Dispose()
     {
+        Progress.Dispose();
         lock (_gate)
         {
             _http?.Dispose();

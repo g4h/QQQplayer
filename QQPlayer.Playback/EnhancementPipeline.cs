@@ -82,11 +82,19 @@ public sealed class EnhancementPipeline
     {
         try
         {
-            _player.SetVideoEnhancements(UpscaleEnabled, HdrEnabled);
+            var ok = _player.SetVideoEnhancements(UpscaleEnabled, HdrEnabled);
+            if (!ok)
+            {
+                UpscaleEnabled = false;
+                HdrEnabled = false;
+                _logger?.LogWarning("d3d11vpp unavailable; upscale/HDR disabled");
+            }
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Failed to apply d3d11vpp enhancements");
+            UpscaleEnabled = false;
+            HdrEnabled = false;
+            _logger?.LogWarning(ex, "Failed to apply d3d11vpp enhancements; upscale/HDR disabled");
         }
     }
 

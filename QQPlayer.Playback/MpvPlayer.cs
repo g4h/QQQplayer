@@ -21,6 +21,7 @@ public sealed class MpvPlayer : IDisposable
     private ulong _obsTimePos, _obsDuration, _obsPause, _obsEof;
     private PlaybackState _state = PlaybackState.Idle;
     private double? _pendingSeek;
+    private bool _endedFired;
 
     public PlaybackState State => _state;
 
@@ -71,7 +72,11 @@ public sealed class MpvPlayer : IDisposable
         _mpv.OnEndFile += HandleEndFile;
         _mpv.OnFileLoaded += HandleFileLoaded;
         _mpv.OnVideoReconfig += () => VideoReconfig?.Invoke();
-        _mpv.OnStartFile += _ => SetState(PlaybackState.Loading);
+        _mpv.OnStartFile += _ =>
+        {
+            _endedFired = false;
+            SetState(PlaybackState.Loading);
+        };
         _mpv.StartEventPump();
         _obsTimePos = _mpv.Observe("time-pos", MpvNative.FORMAT_DOUBLE, c =>
         {
@@ -97,7 +102,7 @@ public sealed class MpvPlayer : IDisposable
             if (c.Value is bool b && b)
             {
                 SetState(PlaybackState.Ended);
-                PlaybackEnded?.Invoke(PlaybackEndedReason.Completed);
+                FirePlaybackEnded(PlaybackEndedReason.Completed);
             }
         });
     }
@@ -119,20 +124,27 @@ public sealed class MpvPlayer : IDisposable
         {
             case MpvNative.END_FILE_REASON_EOF:
                 SetState(PlaybackState.Ended);
-                PlaybackEnded?.Invoke(PlaybackEndedReason.Completed);
+                FirePlaybackEnded(PlaybackEndedReason.Completed);
                 break;
             case MpvNative.END_FILE_REASON_ERROR:
                 SetState(PlaybackState.Failed);
                 var msg = MpvNative.ErrorString(error) ?? $"mpv error {error}";
                 _logger?.LogError("Playback failed: {Msg}", msg);
                 LoadFailed?.Invoke(msg);
-                PlaybackEnded?.Invoke(PlaybackEndedReason.Failed);
+                FirePlaybackEnded(PlaybackEndedReason.Failed);
                 break;
             case MpvNative.END_FILE_REASON_STOP:
             case MpvNative.END_FILE_REASON_QUIT:
                 SetState(PlaybackState.Idle);
                 break;
         }
+    }
+
+    private void FirePlaybackEnded(PlaybackEndedReason reason)
+    {
+        if (_endedFired) return;
+        _endedFired = true;
+        PlaybackEnded?.Invoke(reason);
     }
 
     private void SetState(PlaybackState state)
@@ -151,11 +163,9 @@ public sealed class MpvPlayer : IDisposable
     public void Load(string filePath, double? startPosition = null)
     {
         if (_state is PlaybackState.Playing or PlaybackState.Paused)
-        {
-            // Persist what we had before switching files — done by PlaybackManager.
             _mpv.Command("stop");
-        }
         _pendingSeek = startPosition is > 0 ? startPosition : null;
+        _endedFired = false;
         _logger?.LogInformation("Loading file: {File} (resume: {Start}s)", filePath, startPosition ?? 0);
         try
         {
@@ -163,8 +173,10 @@ public sealed class MpvPlayer : IDisposable
         }
         catch (InvalidOperationException ex)
         {
+            _state = PlaybackState.Failed;
             _logger?.LogError(ex, "loadfile failed for {File}", filePath);
             LoadFailed?.Invoke(ex.Message);
+            throw;
         }
     }
 
@@ -205,6 +217,12 @@ public sealed class MpvPlayer : IDisposable
     public bool? GetMute() => _mpv.GetPropertyFlag("mute");
 
     public void SetSpeed(double speed) => _mpv.SetPropertyDouble("speed", Math.Clamp(speed, 0.25, 4.0));
+
+    public void SetHttpHeaders(IEnumerable<string>? headers)
+    {
+        var value = headers is null ? string.Empty : string.Join(',', headers.Where(x => !string.IsNullOrWhiteSpace(x)));
+        _mpv.SetPropertyString("http-header-fields", value);
+    }
     public double? GetSpeed() => _mpv.GetPropertyDouble("speed");
 
     /// <summary>Sets decode mode for the NEXT load: auto / nvdec / d3d11va / software.</summary>
@@ -274,17 +292,18 @@ public sealed class MpvPlayer : IDisposable
     /// upscales (scale=2). RTX HDR needs the same VP plus a 10-bit / PQ output hint
     /// so the NVIDIA driver can inject HDR (requires RTX Video HDR in the NVIDIA App).
     /// </summary>
-    public void SetVideoEnhancements(bool upscale, bool hdr)
+    public bool SetVideoEnhancements(bool upscale, bool hdr)
     {
         var vf = _mpv.GetPropertyString("vf") ?? string.Empty;
         if (vf.Contains("d3d11vpp", StringComparison.OrdinalIgnoreCase))
             _mpv.TryCommand("vf", "remove", "d3d11vpp");
 
+        bool applied = true;
         if (upscale || hdr)
         {
             var scale = upscale ? "2" : "1";
             var fmt = hdr ? ":format=rgba16f" : string.Empty;
-            _mpv.TryCommand("vf", "add", $"d3d11vpp=scale={scale}:scaling-mode=nvidia{fmt}");
+            applied = _mpv.TryCommand("vf", "add", $"d3d11vpp=scale={scale}:scaling-mode=nvidia{fmt}") >= 0;
         }
 
         TrySetFlag("target-colorspace-hint", hdr);
@@ -300,9 +319,10 @@ public sealed class MpvPlayer : IDisposable
             TrySetString("target-prim", "auto");
             TrySetString("target-trc", "auto");
         }
+        return applied;
     }
 
-    public void SetUpscale(bool enabled) => SetVideoEnhancements(enabled, hdr: false);
+    public bool SetUpscale(bool enabled) => SetVideoEnhancements(enabled, hdr: false);
 
     private void TrySetFlag(string name, bool value)
     {

@@ -82,7 +82,11 @@ public partial class App : Application
         var mpv = new MpvInstance(Logger);
         mpv.SetOption("terminal", "no");
         mpv.SetOption("log-file", Path.Combine(appData, "mpv.log"));
+#if DEBUG
         mpv.SetOption("msg-level", "all=v");
+#else
+        mpv.SetOption("msg-level", "all=error");
+#endif
         var player = new MpvPlayer(mpv, Logger);
         player.ApplyBaseOptions();
         player.Initialize();
@@ -100,8 +104,12 @@ public partial class App : Application
         pipeline.Interpolation = (InterpolationLevel)saved.InterpolationLevel;
         pipeline.ApplyDecodeMode();
         player.SetVolume(saved.Volume);
+        player.SetMute(saved.IsMuted);
+        player.SetSpeed(saved.PlaybackSpeed);
         ThemeManager.ApplySkin(saved.ThemeSkin);
+
         var playbackManager = new PlaybackManager(player, pipeline, history, Logger);
+        var playbackQueue = new PlaybackQueueService();
 
         // ---- Core ----
         var probe = new MpvMediaProbe(Logger);
@@ -113,7 +121,7 @@ public partial class App : Application
         Services.Register(() => extractor);
         Services.Register(() => jellyfin);
         // Restore watchers only — a full rescan is explicit (toolbar button).
-        _ = RestoreLibraryAsync(library);
+        _ = RestoreLibraryAsync(library, thumbnails);
 
         // ---- Services ----
         var flashEngine = new FlashPlaybackEngine(history, Logger);
@@ -123,12 +131,13 @@ public partial class App : Application
         Services.Register(() => thumbnails);
         Services.Register(() => library);
         Services.Register(() => playbackManager);
+        Services.Register(() => playbackQueue);
         Services.Register(() => flashEngine);
         var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         Services.Register(() => new HomeViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new FavoritesViewModel(library, dispatcherQueue));
         Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
-        Services.Register(() => new PlayerViewModel(playbackManager, flashEngine, library, dispatcherQueue, settingsStore));
+        Services.Register(() => new PlayerViewModel(playbackManager, playbackQueue, flashEngine, library, dispatcherQueue, settingsStore));
         Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new VideoSurfaceHost());
 
@@ -151,11 +160,13 @@ public partial class App : Application
         }
     }
 
-    private static async Task RestoreLibraryAsync(MediaLibraryService library)
+    private static async Task RestoreLibraryAsync(MediaLibraryService library, ThumbnailService thumbnails)
     {
         try
         {
+            await library.CleanupOrphanFilesAsync();
             await library.StartWatchersAsync();
+            await thumbnails.CleanupOrphanFilesAsync();
             library.StartBackgroundThumbnailGeneration();
         }
         catch (Exception ex)

@@ -17,6 +17,7 @@ public static class DbInitializer
         db.Database.Migrate();
         EnsureHiddenFolderTable(db);
         EnsureFavoriteFolderTable(db);
+        EnsureMediaPathKey(db);
 
         // Ensure a writable WAL file exists next to the db (SQLite PRAGMA).
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
@@ -74,6 +75,26 @@ public static class DbInitializer
             CREATE UNIQUE INDEX IF NOT EXISTS IX_FavoriteFolder_LibraryId_Path
             ON FavoriteFolder (LibraryId, Path);
             """);
+    }
+
+    private static void EnsureMediaPathKey(QplayerDbContext db)
+    {
+        try
+        {
+            db.Database.ExecuteSqlRaw("ALTER TABLE MediaFile ADD COLUMN PathKey TEXT NOT NULL DEFAULT ''");
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 1)
+        {
+            // Existing databases already contain the compatibility column.
+        }
+
+        db.Database.ExecuteSqlRaw("UPDATE MediaFile SET PathKey = lower(replace(Path, '/', '\\')) WHERE PathKey = ''");
+        db.Database.ExecuteSqlRaw("""
+            DELETE FROM MediaFile
+            WHERE PathKey <> '' AND Id NOT IN
+                (SELECT MIN(Id) FROM MediaFile WHERE PathKey <> '' GROUP BY PathKey);
+            """);
+        db.Database.ExecuteSqlRaw("CREATE UNIQUE INDEX IF NOT EXISTS IX_MediaFile_PathKey ON MediaFile(PathKey)");
     }
 
     /// <summary>Fills LibraryId / Directory on rows created before those columns existed.</summary>

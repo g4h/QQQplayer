@@ -5,7 +5,10 @@ public class MediaFile
 {
     public int Id { get; set; }
     public int LibraryId { get; set; }
+    public int? LibraryFolderId { get; set; }
     public string Path { get; set; } = string.Empty;
+    /// <summary>Case-insensitive canonical key used for Windows path identity.</summary>
+    public string PathKey { get; set; } = string.Empty;
     public string Directory { get; set; } = string.Empty;
     public string FileName { get; set; } = string.Empty;
     public string Ext { get; set; } = string.Empty;
@@ -21,4 +24,5 @@ public class MediaFile
     public PlaybackHistory? History { get; set; }
     public Thumbnail? Thumbnail { get; set; }
     public Metadata? Metadata { get; set; }
+    public LibraryFolder? LibraryFolder { get; set; }
 }

@@ -19,6 +19,12 @@ public sealed class AppSettings
 
     public int InterpolationLevel { get; set; }
 
+    /// <summary>Default playback speed restored for new playback sessions.</summary>
+    public double PlaybackSpeed { get; set; } = 1.0;
+
+    /// <summary>Mute state restored on startup.</summary>
+    public bool IsMuted { get; set; }
+
     /// <summary>Last playback volume (0-100), restored on startup.</summary>
     public double Volume { get; set; } = 100;
 
@@ -43,6 +49,13 @@ public sealed class AppSettings
     public string JellyfinUserId { get; set; } = string.Empty;
     public string JellyfinDeviceId { get; set; } = string.Empty;
     public bool JellyfinIgnoreCertificateErrors { get; set; } = true;
+
+    /// <summary>Window dimensions and position remembered on exit.</summary>
+    public int WindowWidth { get; set; } = 1280;
+    public int WindowHeight { get; set; } = 800;
+    public int? WindowPositionX { get; set; }
+    public int? WindowPositionY { get; set; }
+    public bool IsMaximized { get; set; } = false;
 
     /// <summary>Library folders shown in settings. Path → recursive.</summary>
     public List<FolderSetting> LibraryFolders { get; set; } = new();

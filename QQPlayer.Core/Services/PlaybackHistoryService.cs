@@ -73,21 +73,44 @@ public sealed class PlaybackHistoryService : IPlaybackProgressStore
     /// <summary>Marks the file as fully watched (resume no longer offered).</summary>
     public async Task MarkCompletedAsync(int mediaId, double duration, CancellationToken ct = default)
     {
+        await SetCompletedAsync(mediaId, true, duration, ct);
+    }
+
+    /// <summary>Sets the completed (watched) state for a media file.</summary>
+    public async Task SetCompletedAsync(int mediaId, bool completed, double duration = 0, CancellationToken ct = default)
+    {
+        if (mediaId <= 0) return;
         await using var db = _dbFactory();
         var row = await db.PlaybackHistories.FirstOrDefaultAsync(x => x.MediaId == mediaId, ct);
         if (row is null)
         {
-            row = new PlaybackHistory { MediaId = mediaId, Position = duration, Duration = duration, Completed = true };
-            db.PlaybackHistories.Add(row);
+            if (completed)
+            {
+                if (duration <= 0)
+                {
+                    var media = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == mediaId, ct);
+                    duration = media?.Duration ?? 0;
+                }
+                row = new PlaybackHistory { MediaId = mediaId, Position = duration, Duration = duration, Completed = true, LastPlayedAt = DateTime.Now };
+                db.PlaybackHistories.Add(row);
+                await db.SaveChangesAsync(ct);
+            }
         }
         else
         {
-            row.Position = duration;
-            row.Duration = duration;
-            row.Completed = true;
+            row.Completed = completed;
+            if (completed)
+            {
+                if (duration > 0) row.Duration = duration;
+                row.Position = row.Duration;
+            }
+            else
+            {
+                row.Position = 0;
+            }
+            row.LastPlayedAt = DateTime.Now;
+            await db.SaveChangesAsync(ct);
         }
-        row.LastPlayedAt = DateTime.Now;
-        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>Removes a file's history (file deleted from library).</summary>

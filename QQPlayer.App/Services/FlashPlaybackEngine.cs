@@ -5,6 +5,7 @@ using Microsoft.Web.WebView2.Core;
 using QQPlayer.Core.Services;
 using QQPlayer.Data.Entities;
 using QQPlayer.Playback;
+using Windows.Storage;
 using Windows.Storage.Streams;
 
 namespace QQPlayer.App.Services;
@@ -19,13 +20,19 @@ public sealed class FlashPlaybackEngine : IDisposable
     private WebView2? _webView;
     private bool _initialized;
     private bool _engineReady;
-    private TaskCompletionSource<bool> _engineReadyTcs = new();
+    private TaskCompletionSource<bool> _engineReadyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private MediaFile? _currentMedia;
     private double _position;
     private double _duration;
     private bool _isPlaying;
     private System.Threading.Timer? _saveTimer;
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _sessionGate = new(1, 1);
+    private long _sessionId;
+    private long _readySessionId;
+    private long _endedSessionId = -1;
+
+    public long CurrentSessionId => Interlocked.Read(ref _sessionId);
 
     public MediaFile? CurrentMedia => _currentMedia;
     public double Position => _position;
@@ -60,20 +67,20 @@ public sealed class FlashPlaybackEngine : IDisposable
         {
             await _webView.EnsureCoreWebView2Async();
             var core = _webView.CoreWebView2;
-
+#if DEBUG
             core.Settings.AreDevToolsEnabled = true;
+#else
+            core.Settings.AreDevToolsEnabled = false;
+#endif
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
-
             core.AddWebResourceRequestedFilter("https://qflash.local/*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested -= OnWebResourceRequested;
             core.WebResourceRequested += OnWebResourceRequested;
-
             core.WebMessageReceived -= OnWebMessageReceived;
             core.WebMessageReceived += OnWebMessageReceived;
-
             _engineReady = false;
-            _engineReadyTcs = new TaskCompletionSource<bool>();
+            _engineReadyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _webView.Source = new Uri("https://qflash.local/qflash.html");
             _initialized = true;
         }
@@ -89,84 +96,59 @@ public sealed class FlashPlaybackEngine : IDisposable
         try
         {
             var uri = e.Request.Uri;
+            string? localPath;
+            string contentType;
             if (uri.StartsWith("https://qflash.local/media/", StringComparison.OrdinalIgnoreCase))
             {
-                if (_currentMedia is not null && File.Exists(_currentMedia.Path))
-                {
-                    var bytes = await File.ReadAllBytesAsync(_currentMedia.Path);
-                    var stream = new InMemoryRandomAccessStream();
-                    using (var writer = new DataWriter(stream))
-                    {
-                        writer.WriteBytes(bytes);
-                        await writer.StoreAsync();
-                        await writer.FlushAsync();
-                        writer.DetachStream();
-                    }
-                    stream.Seek(0);
-
-                    var headers = "Content-Type: application/x-shockwave-flash\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache";
-                    e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(
-                        stream,
-                        200,
-                        "OK",
-                        headers);
-                }
-                else
-                {
-                    e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(
-                        null, 404, "Not Found", "Content-Type: text/plain\r\nAccess-Control-Allow-Origin: *");
-                }
+                localPath = _currentMedia?.Path;
+                contentType = "application/x-shockwave-flash";
             }
             else
             {
-                var relPath = uri.Replace("https://qflash.local/", "", StringComparison.OrdinalIgnoreCase).TrimStart('/');
-                var qIdx = relPath.IndexOf('?');
-                if (qIdx >= 0) relPath = relPath.Substring(0, qIdx);
-                var localPath = Path.Combine(AppContext.BaseDirectory, "Assets", "qflash", relPath.Replace('/', Path.DirectorySeparatorChar));
-
-                if (File.Exists(localPath))
+                var relative = uri["https://qflash.local/".Length..];
+                var queryIndex = relative.IndexOf('?');
+                if (queryIndex >= 0) relative = relative[..queryIndex];
+                if (relative.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
                 {
-                    var ext = Path.GetExtension(localPath).ToLowerInvariant();
-                    var ctype = ext switch
-                    {
-                        ".wasm" => "application/wasm",
-                        ".js" => "application/javascript",
-                        ".html" => "text/html; charset=utf-8",
-                        ".css" => "text/css",
-                        ".swf" => "application/x-shockwave-flash",
-                        ".json" => "application/json",
-                        ".map" => "application/json",
-                        _ => "application/octet-stream"
-                    };
-                    var bytes = await File.ReadAllBytesAsync(localPath);
-                    var stream = new InMemoryRandomAccessStream();
-                    using (var writer = new DataWriter(stream))
-                    {
-                        writer.WriteBytes(bytes);
-                        await writer.StoreAsync();
-                        await writer.FlushAsync();
-                        writer.DetachStream();
-                    }
-                    stream.Seek(0);
-
-                    var headers = $"Content-Type: {ctype}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache";
-                    e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(
-                        stream,
-                        200,
-                        "OK",
-                        headers);
+                    e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(null, 400, "Bad Request", "Content-Type: text/plain");
+                    return;
                 }
-                else
+                localPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Assets", "qflash", relative.Replace('/', Path.DirectorySeparatorChar)));
+                var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Assets", "qflash")) + Path.DirectorySeparatorChar;
+                if (!localPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 {
-                    _logger?.LogWarning("Flash resource not found: {Path}", localPath);
-                    e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(
-                        null, 404, "Not Found", "Content-Type: text/plain\r\nAccess-Control-Allow-Origin: *");
+                    e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "Content-Type: text/plain");
+                    return;
                 }
+                contentType = Path.GetExtension(localPath).ToLowerInvariant() switch
+                {
+                    ".wasm" => "application/wasm",
+                    ".js" => "application/javascript",
+                    ".html" => "text/html; charset=utf-8",
+                    ".css" => "text/css",
+                    ".swf" => "application/x-shockwave-flash",
+                    ".json" or ".map" => "application/json",
+                    _ => "application/octet-stream"
+                };
             }
+
+            if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
+            {
+                e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Content-Type: text/plain");
+                return;
+            }
+
+            var file = await StorageFile.GetFileFromPathAsync(localPath);
+            var stream = await file.OpenReadAsync();
+            var cache = contentType.StartsWith("application/x-shockwave", StringComparison.Ordinal)
+                ? "no-cache" : "public, max-age=86400";
+            e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(
+                stream, 200, "OK", $"Content-Type: {contentType}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: {cache}");
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "WebResourceRequested error for {Uri}", e.Request.Uri);
+            e.Response = _webView?.CoreWebView2.Environment.CreateWebResourceResponse(null, 500, "Internal Error", "Content-Type: text/plain");
         }
         finally
         {
@@ -181,12 +163,14 @@ public sealed class FlashPlaybackEngine : IDisposable
             var raw = e.TryGetWebMessageAsString();
             if (string.IsNullOrEmpty(raw)) raw = e.WebMessageAsJson;
             if (string.IsNullOrEmpty(raw)) return;
-
             using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
             if (!root.TryGetProperty("type", out var typeProp)) return;
-
             var type = typeProp.GetString();
+            var session = root.TryGetProperty("sessionId", out var sessionProp) && sessionProp.TryGetInt64(out var parsedSession)
+                ? parsedSession : CurrentSessionId;
+            if (type != "engineLoaded" && session != CurrentSessionId) return;
+
             switch (type)
             {
                 case "engineLoaded":
@@ -194,7 +178,8 @@ public sealed class FlashPlaybackEngine : IDisposable
                     _engineReadyTcs.TrySetResult(true);
                     break;
                 case "ready":
-                {
+                    if (_readySessionId == session) break;
+                    _readySessionId = session;
                     if (root.TryGetProperty("duration", out var durProp) && durProp.TryGetDouble(out var dur))
                     {
                         _duration = dur;
@@ -202,15 +187,10 @@ public sealed class FlashPlaybackEngine : IDisposable
                     }
                     _isPlaying = true;
                     PauseChanged?.Invoke(false);
-                    if (_currentMedia is not null)
-                    {
-                        MediaLoaded?.Invoke(_currentMedia, _position);
-                    }
+                    if (_currentMedia is not null) MediaLoaded?.Invoke(_currentMedia, _position);
                     StartSaveTimer();
                     break;
-                }
                 case "time":
-                {
                     if (root.TryGetProperty("time", out var timeProp) && timeProp.TryGetDouble(out var t))
                     {
                         _position = t;
@@ -231,82 +211,49 @@ public sealed class FlashPlaybackEngine : IDisposable
                         }
                     }
                     break;
-                }
                 case "ended":
-                {
+                    if (_endedSessionId == session) break;
+                    _endedSessionId = session;
                     _isPlaying = false;
                     PauseChanged?.Invoke(true);
-                    if (_currentMedia is not null)
+                    var endedMedia = _currentMedia;
+                    _currentMedia = null;
+                    StopSaveTimer();
+                    if (endedMedia is not null)
                     {
-                        _ = _historyStore.OnPlaybackStoppedAsync(_currentMedia.Id.ToString(), _position, _duration, completed: true);
-                        PlaybackEnded?.Invoke(_currentMedia, PlaybackEndedReason.Completed);
+                        _ = _historyStore.OnPlaybackStoppedAsync(endedMedia.Id.ToString(), _position, _duration, completed: true);
+                        PlaybackEnded?.Invoke(endedMedia, PlaybackEndedReason.Completed);
                     }
                     break;
-                }
                 case "error":
-                {
                     var msg = root.TryGetProperty("message", out var mProp) ? mProp.GetString() : "Unknown Flash error";
                     _logger?.LogError("Flash playback JS error: {Message}", msg);
                     _isPlaying = false;
                     ErrorOccurred?.Invoke(msg ?? "Unknown Flash error");
                     break;
-                }
                 case "log":
-                {
-                    var text = root.TryGetProperty("text", out var tProp) ? tProp.GetString() : "";
-                    _logger?.LogInformation("Flash JS log: {Log}", text);
+                    _logger?.LogInformation("Flash JS log: {Log}", root.TryGetProperty("text", out var textProp) ? textProp.GetString() : "");
                     break;
-                }
-                case "userActivity":
-                    UserActivity?.Invoke();
-                    break;
+                case "userActivity": UserActivity?.Invoke(); break;
                 case "keydown":
-                {
                     var vk = 0;
-                    if (root.TryGetProperty("keyCode", out var kProp) && kProp.TryGetInt32(out var parsedVk) && parsedVk > 0)
-                    {
-                        vk = parsedVk;
-                    }
+                    if (root.TryGetProperty("keyCode", out var kProp) && kProp.TryGetInt32(out var parsedVk) && parsedVk > 0) vk = parsedVk;
                     else if (root.TryGetProperty("code", out var codeProp) && codeProp.GetString() is { } codeStr)
                     {
                         vk = codeStr switch
                         {
-                            "Escape" => 27,
-                            "Space" => 32,
-                            "ArrowLeft" => 37,
-                            "ArrowUp" => 38,
-                            "ArrowRight" => 39,
-                            "ArrowDown" => 40,
-                            "KeyF" => 70,
-                            "KeyM" => 77,
-                            "KeyN" => 78,
-                            "KeyP" => 80,
-                            "F11" => 122,
-                            _ => 0
+                            "Escape" => 27, "Space" => 32, "ArrowLeft" => 37, "ArrowUp" => 38,
+                            "ArrowRight" => 39, "ArrowDown" => 40, "KeyF" => 70, "KeyM" => 77,
+                            "KeyN" => 78, "KeyP" => 80, "F11" => 122, _ => 0
                         };
                     }
-                    if (vk > 0)
-                    {
-                        KeyDown?.Invoke(vk);
-                    }
+                    if (vk > 0) KeyDown?.Invoke(vk);
                     break;
-                }
-                case "click":
-                {
-                    Click?.Invoke();
-                    break;
-                }
+                case "click": Click?.Invoke(); break;
                 case "wheel":
-                {
-                    if (root.TryGetProperty("deltaY", out var dyProp) && dyProp.TryGetDouble(out var dy))
-                    {
-                        Wheel?.Invoke(dy < 0 ? 120 : -120);
-                    }
+                    if (root.TryGetProperty("deltaY", out var dyProp) && dyProp.TryGetDouble(out var dy)) Wheel?.Invoke(dy < 0 ? 120 : -120);
                     break;
-                }
-                case "doubleClick":
-                    DoubleClick?.Invoke();
-                    break;
+                case "doubleClick": DoubleClick?.Invoke(); break;
             }
         }
         catch (Exception ex)
@@ -317,40 +264,72 @@ public sealed class FlashPlaybackEngine : IDisposable
 
     public async Task StartPlaybackAsync(MediaFile media, double startPosition = 0)
     {
-        _saveTimer?.Dispose();
-        _saveTimer = null;
-
-        _currentMedia = media;
-        _position = startPosition;
-        _duration = media.Duration ?? 0;
-        _isPlaying = true;
-
-        if (media.Id > 0)
+        await _sessionGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            try { await _historyStore.OnPlaybackStartedAsync(media.Id.ToString(), startPosition); }
-            catch (Exception ex) { _logger?.LogWarning(ex, "Progress start report failed"); }
-        }
+            _saveTimer?.Dispose();
+            _saveTimer = null;
+            var session = Interlocked.Increment(ref _sessionId);
+            _readySessionId = -1;
+            _endedSessionId = -1;
+            _currentMedia = media;
+            _position = Math.Max(0, startPosition);
+            _duration = media.Duration ?? 0;
+            _isPlaying = false;
 
-        MediaLoaded?.Invoke(media, startPosition);
-
-        if (!_engineReady)
-        {
-            var delayTask = Task.Delay(5000);
-            var completedTask = await Task.WhenAny(_engineReadyTcs.Task, delayTask);
-            if (completedTask == delayTask)
+            if (media.Id > 0)
             {
-                _logger?.LogWarning("Flash engine ready wait timed out");
+                try { await _historyStore.OnPlaybackStartedAsync(media.Id.ToString(), _position); }
+                catch (Exception ex) { _logger?.LogWarning(ex, "Progress start report failed"); }
+            }
+
+            if (!_engineReady)
+            {
+                var completed = await Task.WhenAny(_engineReadyTcs.Task, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+                if (completed != _engineReadyTcs.Task)
+                {
+                    ErrorOccurred?.Invoke("Flash 播放引擎初始化超时");
+                    return;
+                }
+            }
+
+            if (_webView?.CoreWebView2 is { } core && session == CurrentSessionId)
+            {
+                var fileNameSafe = JsonEncodedText.Encode(media.FileName);
+                var js = $"window.QFlash && window.QFlash.openUrl('https://qflash.local/media/current.swf', \"{fileNameSafe}\", {_position.ToString(System.Globalization.CultureInfo.InvariantCulture)}, {session});";
+                await core.ExecuteScriptAsync(js);
             }
         }
-
-        if (_webView?.CoreWebView2 is { } core)
+        finally
         {
-            var fileNameSafe = JsonEncodedText.Encode(media.FileName);
-            var js = $"window.QFlash && window.QFlash.openUrl('https://qflash.local/media/current.swf', \"{fileNameSafe}\", {startPosition.ToString(System.Globalization.CultureInfo.InvariantCulture)});";
-            await core.ExecuteScriptAsync(js);
+            _sessionGate.Release();
         }
+    }
 
-        StartSaveTimer();
+    public async Task StopAsync()
+    {
+        await _sessionGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            Interlocked.Increment(ref _sessionId);
+            _saveTimer?.Dispose();
+            _saveTimer = null;
+            await FlushProgressAsync().ConfigureAwait(false);
+            if (_webView?.CoreWebView2 is { } core)
+            {
+                try { await core.ExecuteScriptAsync("window.QFlash && window.QFlash.stop();"); } catch { }
+            }
+            var stoppedMedia = _currentMedia;
+            _currentMedia = null;
+            _isPlaying = false;
+            _position = 0;
+            _duration = 0;
+            if (stoppedMedia is not null) PlaybackEnded?.Invoke(stoppedMedia, PlaybackEndedReason.Stopped);
+        }
+        finally
+        {
+            _sessionGate.Release();
+        }
     }
 
     public async void Play()
@@ -404,29 +383,14 @@ public sealed class FlashPlaybackEngine : IDisposable
         }
     }
 
-    public async Task StopAsync()
+    public async void SetSpeed(double speed)
     {
-        _saveTimer?.Dispose();
-        _saveTimer = null;
-
-        await FlushProgressAsync();
-
         if (_webView?.CoreWebView2 is { } core)
         {
-            try { await core.ExecuteScriptAsync("window.QFlash && window.QFlash.stop();"); } catch { }
-        }
-
-        var stoppedMedia = _currentMedia;
-        _currentMedia = null;
-        _isPlaying = false;
-        _position = 0;
-        _duration = 0;
-
-        if (stoppedMedia is not null)
-        {
-            PlaybackEnded?.Invoke(stoppedMedia, PlaybackEndedReason.Stopped);
+            await core.ExecuteScriptAsync($"window.QFlash.setSpeed({Math.Clamp(speed, 0.25, 4.0).ToString(System.Globalization.CultureInfo.InvariantCulture)});");
         }
     }
+
 
     private void StartSaveTimer()
     {
@@ -438,6 +402,15 @@ public sealed class FlashPlaybackEngine : IDisposable
                 null,
                 TimeSpan.FromSeconds(5),
                 TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private void StopSaveTimer()
+    {
+        lock (_gate)
+        {
+            _saveTimer?.Dispose();
+            _saveTimer = null;
         }
     }
 
@@ -458,5 +431,6 @@ public sealed class FlashPlaybackEngine : IDisposable
     {
         _saveTimer?.Dispose();
         _saveTimer = null;
+        _sessionGate.Dispose();
     }
 }

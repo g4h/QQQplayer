@@ -48,6 +48,7 @@ public sealed partial class PlayerView : Page
         {
             _overlayWindow = new PlayerOverlayWindow();
             _overlayWindow.Initialize(_vm, _videoHost.Hwnd);
+            _overlayWindow.SetOwner(MainWindow.Instance!.Hwnd);
             _overlayWindow.BackRequested += OnBackToLibrary;
             _overlayWindow.UserActivity += ResetChromeTimer;
             _overlayWindow.KeyDown += HandleVirtualKey;
@@ -55,12 +56,14 @@ public sealed partial class PlayerView : Page
         else
         {
             _overlayWindow.Initialize(_vm, _videoHost.Hwnd);
+            _overlayWindow.SetOwner(MainWindow.Instance!.Hwnd);
         }
 
         if (_topBarWindow is null)
         {
             _topBarWindow = new PlayerTopBarWindow();
             _topBarWindow.Initialize(_vm, _videoHost.Hwnd);
+            _topBarWindow.SetOwner(MainWindow.Instance!.Hwnd);
             _topBarWindow.BackRequested += OnBackToLibrary;
             _topBarWindow.UserActivity += ResetChromeTimer;
             _topBarWindow.KeyDown += HandleVirtualKey;
@@ -68,6 +71,7 @@ public sealed partial class PlayerView : Page
         else
         {
             _topBarWindow.Initialize(_vm, _videoHost.Hwnd);
+            _topBarWindow.SetOwner(MainWindow.Instance!.Hwnd);
         }
 
         _vm.PropertyChanged -= OnVmPropertyChanged;
@@ -144,7 +148,22 @@ public sealed partial class PlayerView : Page
 
     private void OnBackClick(object sender, RoutedEventArgs e) => OnBackToLibrary();
 
-    private void OnBackToLibrary()
+    private void OnRetryClick(object sender, RoutedEventArgs e)
+    {
+        var media = _vm.IsFlashActive ? _flashEngine.CurrentMedia : App.Services.Resolve<PlaybackManager>().CurrentMedia;
+        if (media is null)
+        {
+            OnBackToLibrary();
+            return;
+        }
+
+        _vm.HasError = false;
+        _vm.ErrorMessage = string.Empty;
+        _vm.IsLoading = true;
+        _ = MainWindow.Instance?.PlayMediaAsync(media, Math.Max(0, _vm.Position));
+    }
+
+    private async void OnBackToLibrary()
     {
         _clickTimer.Stop();
         _hideTimer.Stop();
@@ -153,11 +172,9 @@ public sealed partial class PlayerView : Page
         _videoHost?.Hide();
         FlashWebView.Visibility = Visibility.Collapsed;
         if (MainWindow.Instance?.IsFullscreen == true)
-        {
             MainWindow.Instance.ToggleFullscreen();
-        }
-        _ = _flashEngine.StopAsync();
-        App.Services.Resolve<PlaybackManager>().Stop();
+        await _flashEngine.StopAsync();
+        await App.Services.Resolve<PlaybackManager>().StopAsync();
         MainWindow.Instance?.NavigateToLibrary();
     }
 
@@ -309,7 +326,13 @@ public sealed partial class PlayerView : Page
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(PlayerViewModel.HasMedia) or nameof(PlayerViewModel.CurrentTitle) or nameof(PlayerViewModel.IsPlaying) or nameof(PlayerViewModel.IsFlashActive))
+        if (e.PropertyName is nameof(PlayerViewModel.HasMedia)
+            or nameof(PlayerViewModel.CurrentTitle)
+            or nameof(PlayerViewModel.IsPlaying)
+            or nameof(PlayerViewModel.IsFlashActive)
+            or nameof(PlayerViewModel.IsLoading)
+            or nameof(PlayerViewModel.HasError)
+            or nameof(PlayerViewModel.ErrorMessage))
         {
             SyncEmptyState();
             if (_isLoaded && _vm.HasMedia)
@@ -324,6 +347,9 @@ public sealed partial class PlayerView : Page
     private void SyncEmptyState()
     {
         var hasMedia = _isLoaded && _vm.HasMedia;
+        LoadingState.Visibility = _vm.IsLoading && !_vm.HasError ? Visibility.Visible : Visibility.Collapsed;
+        ErrorState.Visibility = _vm.HasError ? Visibility.Visible : Visibility.Collapsed;
+
         if (!hasMedia)
         {
             _videoHost?.Hide();
@@ -342,7 +368,8 @@ public sealed partial class PlayerView : Page
             else
             {
                 FlashWebView.Visibility = Visibility.Collapsed;
-                _videoHost.Show();
+                if (_vm.IsLoading || _vm.HasError) _videoHost.Hide();
+                else _videoHost.Show();
             }
             PositionVideo();
             ResetChromeTimer();
@@ -387,7 +414,7 @@ public sealed partial class PlayerView : Page
         var videoPixelH = (int)(heightDip * scale);
 
         // 1. Video surface covers 100% of Root (never resized by chrome)
-        if (_videoHost is not null && _videoHost.IsCreated && !_vm.IsFlashActive)
+        if (_videoHost is not null && _videoHost.IsCreated && !_vm.IsFlashActive && !_vm.IsLoading && !_vm.HasError)
         {
             _videoHost.PositionOnScreen(screen.X, screen.Y, videoPixelW, videoPixelH);
             _videoHost.Show();
@@ -398,7 +425,7 @@ public sealed partial class PlayerView : Page
         }
 
         // 2. Floating bottom control bar (centered horizontally, 16 DIPs above bottom)
-        var barWidthDip = Math.Min(980, Math.Max(480, (int)widthDip - 32));
+        var barWidthDip = Math.Min(980, Math.Max(240, (int)widthDip - 32));
         var barHeightDip = 86;
         var barPixelW = (int)(barWidthDip * scale);
         var barPixelH = (int)(barHeightDip * scale);
@@ -409,6 +436,8 @@ public sealed partial class PlayerView : Page
         // 3. Floating top bar (top-right in fullscreen, top-left in windowed)
         var isFullscreen = MainWindow.Instance?.IsFullscreen == true;
         _topBarWindow?.SetFullscreenMode(isFullscreen);
+        _topBarWindow?.SetTopmost(isFullscreen);
+        _overlayWindow?.SetTopmost(isFullscreen);
         if (isFullscreen)
         {
             // In fullscreen: Docked at top-right corner flush with top and right edges

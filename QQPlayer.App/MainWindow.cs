@@ -44,7 +44,16 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         SystemBackdrop = new MicaBackdrop();
-        AppWindow.Resize(new SizeInt32(1280, 800));
+
+        var settingsStore = App.Services.Resolve<SettingsStore>();
+        var settings = settingsStore.Load();
+        var width = Math.Max(800, settings.WindowWidth);
+        var height = Math.Max(600, settings.WindowHeight);
+        AppWindow.Resize(new SizeInt32(width, height));
+        if (settings.WindowPositionX is { } x && settings.WindowPositionY is { } y)
+        {
+            AppWindow.Move(new PointInt32(x, y));
+        }
 
         var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
         if (System.IO.File.Exists(iconPath))
@@ -52,10 +61,31 @@ public sealed partial class MainWindow : Window
             AppWindow.SetIcon(iconPath);
         }
 
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        if (AppWindow.Presenter is OverlappedPresenter presenter && settings.IsMaximized)
         {
             presenter.Maximize();
         }
+
+        AppWindow.Closing += (_, _) =>
+        {
+            try
+            {
+                var s = settingsStore.Load();
+                if (AppWindow.Presenter is OverlappedPresenter pres)
+                {
+                    s.IsMaximized = pres.State == OverlappedPresenterState.Maximized;
+                }
+                if (!s.IsMaximized && !_fullscreen)
+                {
+                    s.WindowWidth = AppWindow.Size.Width;
+                    s.WindowHeight = AppWindow.Size.Height;
+                    s.WindowPositionX = AppWindow.Position.X;
+                    s.WindowPositionY = AppWindow.Position.Y;
+                }
+                settingsStore.Save(s);
+            }
+            catch { }
+        };
 
         _mainProc = MainWndProc;
         _mainBaseProc = GetWindowLongPtr(Hwnd, GWL_WNDPROC);
@@ -72,14 +102,12 @@ public sealed partial class MainWindow : Window
                 {
                     if (msg == WM_LBUTTONUP || msg == WM_NCLBUTTONUP)
                     {
-                        DispatcherQueue.TryEnqueue(() =>
+                        _ = DispatcherQueue.TryEnqueue(async () =>
                         {
                             var flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
                             if (flashEngine.IsActive)
-                            {
-                                _ = flashEngine.StopAsync();
-                            }
-                            App.Services.Resolve<PlaybackManager>().Stop();
+                                await flashEngine.StopAsync();
+                            await App.Services.Resolve<PlaybackManager>().StopAsync();
                             if (_fullscreen) ToggleFullscreen();
                             NavigateToLibrary();
                         });
@@ -139,131 +167,151 @@ public sealed partial class MainWindow : Window
     /// <summary>Rebuilds the left nav with one item per media library, then player.</summary>
     public async Task RefreshLibraryMenuAsync()
     {
-        var library = App.Services.Resolve<MediaLibraryService>();
-        var libraries = await library.GetLibrariesAsync();
-
-        NavView.MenuItems.Clear();
-
-        var textBrush = Application.Current.Resources.TryGetValue("TextPrimaryBrush", out var tb) && tb is Brush b ? b : null;
-
-        // 1. Home / Overview Item
-        var homeItem = new NavigationViewItem
+        var previousTag = (NavView.SelectedItem as NavigationViewItem)?.Tag as string;
+        if (string.IsNullOrEmpty(previousTag))
         {
-            Tag = "home",
-            Content = "首页",
-            Icon = new FontIcon { Glyph = "\uE80F", FontFamily = new FontFamily("Segoe Fluent Icons") }
-        };
-        if (textBrush != null) homeItem.Foreground = textBrush;
-        NavView.MenuItems.Add(homeItem);
-
-        // 1.5 Favorites Item (收藏夹)
-        var favoritesItem = new NavigationViewItem
-        {
-            Tag = "favorites",
-            Content = "收藏夹",
-            Icon = new FontIcon
-            {
-                Glyph = "\uE735",
-                FontFamily = new FontFamily("Segoe Fluent Icons"),
-                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11))
-            }
-        };
-        if (textBrush != null) favoritesItem.Foreground = textBrush;
-
-        var favFolders = await library.GetFavoriteFoldersAsync();
-        foreach (var fav in favFolders)
-        {
-            var favSubItem = new NavigationViewItem
-            {
-                Tag = $"fav:{fav.LibraryId}|{fav.Path}",
-                Content = fav.Name,
-                Icon = new FontIcon { Glyph = "\uE8B7", FontFamily = new FontFamily("Segoe Fluent Icons") }
-            };
-            if (textBrush != null) favSubItem.Foreground = textBrush;
-            var flyout = new MenuFlyout();
-            var unfav = new MenuFlyoutItem
-            {
-                Text = "取消收藏",
-                Icon = new FontIcon { Glyph = "\uE735", FontFamily = new FontFamily("Segoe Fluent Icons") }
-            };
-            var p = fav.Path;
-            var lid = fav.LibraryId;
-            unfav.Click += async (_, _) =>
-            {
-                await library.ToggleFavoriteFolderAsync(lid, p);
-                await RefreshLibraryMenuAsync();
-            };
-            flyout.Items.Add(unfav);
-            favSubItem.ContextFlyout = flyout;
-            favoritesItem.MenuItems.Add(favSubItem);
+            if (ContentFrame.Content is HomeView) previousTag = "home";
+            else if (ContentFrame.Content is FavoritesView) previousTag = "favorites";
+            else if (ContentFrame.Content is PlayerView) previousTag = "player";
+            else if (!string.IsNullOrEmpty(CurrentJellyfinViewId)) previousTag = "jf:" + CurrentJellyfinViewId;
+            else if (CurrentLibraryId > 0) previousTag = "lib:" + CurrentLibraryId;
         }
-        NavView.MenuItems.Add(favoritesItem);
 
-        // 2. Individual Media Libraries
-        foreach (var lib in libraries)
-        {
-            var item = new NavigationViewItem
-            {
-                Tag = "lib:" + lib.Id,
-                Content = lib.Name,
-                Icon = new FontIcon { Glyph = "\uE8B7", FontFamily = new FontFamily("Segoe Fluent Icons") }
-            };
-            if (textBrush != null) item.Foreground = textBrush;
-            var flyout = new MenuFlyout();
-            var rename = new MenuFlyoutItem { Text = "重命名" };
-            var libId = lib.Id;
-            var libName = lib.Name;
-            rename.Click += (_, _) => _ = RenameLibraryAsync(libId, libName);
-            var delete = new MenuFlyoutItem { Text = "删除" };
-            delete.Click += (_, _) => _ = DeleteLibraryAsync(libId, libName);
-            flyout.Items.Add(rename);
-            flyout.Items.Add(delete);
-            item.ContextFlyout = flyout;
-            NavView.MenuItems.Add(item);
-        }
+        _suppressNav = true;
         try
         {
-            var jellyfin = App.Services.Resolve<JellyfinClient>();
-            if (jellyfin.IsConnected)
+            var library = App.Services.Resolve<MediaLibraryService>();
+            var libraries = await library.GetLibrariesAsync();
+
+            NavView.MenuItems.Clear();
+
+            var textBrush = Application.Current.Resources.TryGetValue("TextPrimaryBrush", out var tb) && tb is Brush b ? b : null;
+
+            // 1. Home / Overview Item
+            var homeItem = new NavigationViewItem
             {
-                var views = await jellyfin.GetViewsAsync();
-                foreach (var view in views)
+                Tag = "home",
+                Content = "首页",
+                Icon = new FontIcon { Glyph = "\uE80F", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
+            if (textBrush != null) homeItem.Foreground = textBrush;
+            NavView.MenuItems.Add(homeItem);
+
+            // 1.5 Favorites Item (收藏夹)
+            var favoritesItem = new NavigationViewItem
+            {
+                Tag = "favorites",
+                Content = "收藏夹",
+                Icon = new FontIcon
                 {
-                    var jfItem = new NavigationViewItem
+                    Glyph = "\uE735",
+                    FontFamily = new FontFamily("Segoe Fluent Icons"),
+                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11))
+                }
+            };
+            if (textBrush != null) favoritesItem.Foreground = textBrush;
+
+            var favFolders = await library.GetFavoriteFoldersAsync();
+            foreach (var fav in favFolders)
+            {
+                var favSubItem = new NavigationViewItem
+                {
+                    Tag = $"fav:{fav.LibraryId}|{fav.Path}",
+                    Content = fav.Name,
+                    Icon = new FontIcon { Glyph = "\uE8B7", FontFamily = new FontFamily("Segoe Fluent Icons") }
+                };
+                if (textBrush != null) favSubItem.Foreground = textBrush;
+                var flyout = new MenuFlyout();
+                var unfav = new MenuFlyoutItem
+                {
+                    Text = "取消收藏",
+                    Icon = new FontIcon { Glyph = "\uE735", FontFamily = new FontFamily("Segoe Fluent Icons") }
+                };
+                var p = fav.Path;
+                var lid = fav.LibraryId;
+                unfav.Click += async (_, _) =>
+                {
+                    await library.ToggleFavoriteFolderAsync(lid, p);
+                    await RefreshLibraryMenuAsync();
+                };
+                flyout.Items.Add(unfav);
+                favSubItem.ContextFlyout = flyout;
+                favoritesItem.MenuItems.Add(favSubItem);
+            }
+            NavView.MenuItems.Add(favoritesItem);
+
+            // 2. Individual Media Libraries
+            foreach (var lib in libraries)
+            {
+                var item = new NavigationViewItem
+                {
+                    Tag = "lib:" + lib.Id,
+                    Content = lib.Name,
+                    Icon = new FontIcon { Glyph = "\uE8B7", FontFamily = new FontFamily("Segoe Fluent Icons") }
+                };
+                if (textBrush != null) item.Foreground = textBrush;
+                var flyout = new MenuFlyout();
+                var rename = new MenuFlyoutItem { Text = "重命名" };
+                var libId = lib.Id;
+                var libName = lib.Name;
+                rename.Click += (_, _) => _ = RenameLibraryAsync(libId, libName);
+                var delete = new MenuFlyoutItem { Text = "删除" };
+                delete.Click += (_, _) => _ = DeleteLibraryAsync(libId, libName);
+                flyout.Items.Add(rename);
+                flyout.Items.Add(delete);
+                item.ContextFlyout = flyout;
+                NavView.MenuItems.Add(item);
+            }
+            try
+            {
+                var jellyfin = App.Services.Resolve<JellyfinClient>();
+                if (jellyfin.IsConnected)
+                {
+                    var views = await jellyfin.GetViewsAsync();
+                    foreach (var view in views)
                     {
-                        Tag = "jf:" + view.Id,
-                        Content = view.Name,
-                        Icon = CreateJellyfinIcon()
-                    };
-                    if (textBrush != null) jfItem.Foreground = textBrush;
-                    NavView.MenuItems.Add(jfItem);
+                        var jfItem = new NavigationViewItem
+                        {
+                            Tag = "jf:" + view.Id,
+                            Content = view.Name,
+                            Icon = CreateJellyfinIcon()
+                        };
+                        if (textBrush != null) jfItem.Foreground = textBrush;
+                        NavView.MenuItems.Add(jfItem);
+                    }
                 }
             }
-        }
-        catch
-        {
-        }
-        var newLibItem = new NavigationViewItem
-        {
-            Tag = "newlibrary",
-            Content = "新建媒体库",
-            Icon = new FontIcon { Glyph = "\uE710", FontFamily = new FontFamily("Segoe Fluent Icons") }
-        };
-        if (textBrush != null) newLibItem.Foreground = textBrush;
-        NavView.MenuItems.Add(newLibItem);
+            catch
+            {
+            }
+            var newLibItem = new NavigationViewItem
+            {
+                Tag = "newlibrary",
+                Content = "新建媒体库",
+                Icon = new FontIcon { Glyph = "\uE710", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
+            if (textBrush != null) newLibItem.Foreground = textBrush;
+            NavView.MenuItems.Add(newLibItem);
 
-        var playerItem = new NavigationViewItem
-        {
-            Tag = "player",
-            Content = "播放器",
-            Icon = new FontIcon { Glyph = "\uE768", FontFamily = new FontFamily("Segoe Fluent Icons") }
-        };
-        if (textBrush != null) playerItem.Foreground = textBrush;
-        NavView.MenuItems.Add(playerItem);
+            var playerItem = new NavigationViewItem
+            {
+                Tag = "player",
+                Content = "播放器",
+                Icon = new FontIcon { Glyph = "\uE768", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
+            if (textBrush != null) playerItem.Foreground = textBrush;
+            NavView.MenuItems.Add(playerItem);
 
-        if (NavView.SelectedItem is null && NavView.MenuItems.Count > 0)
+            NavigationViewItem? selected = null;
+            if (!string.IsNullOrEmpty(previousTag))
+            {
+                selected = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == previousTag);
+            }
+            NavView.SelectedItem = selected ?? homeItem;
+        }
+        finally
         {
-            NavView.SelectedItem = homeItem;
+            _suppressNav = false;
         }
     }
 
@@ -336,7 +384,9 @@ public sealed partial class MainWindow : Window
         var item = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string) == "lib:" + libraryId);
         if (item is not null && !Equals(item, NavView.SelectedItem))
         {
-            NavView.SelectedItem = item;
+            _suppressNav = true;
+            try { NavView.SelectedItem = item; }
+            finally { _suppressNav = false; }
         }
 
         if (ContentFrame.Content is LibraryView libraryPage)
@@ -354,7 +404,9 @@ public sealed partial class MainWindow : Window
         var item = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string) == "jf:" + viewId);
         if (item is not null)
         {
-            NavView.SelectedItem = item;
+            _suppressNav = true;
+            try { NavView.SelectedItem = item; }
+            finally { _suppressNav = false; }
         }
         else
         {
@@ -400,7 +452,8 @@ public sealed partial class MainWindow : Window
         {
             CurrentLibraryId = created.Id;
             await RefreshLibraryMenuAsync();
-            ContentFrame.Navigate(typeof(LibraryView));
+            if (NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string) == "lib:" + created.Id) is { } createdItem)
+                NavView.SelectedItem = createdItem;
         }
         else if (previousSelection is not null)
         {
@@ -410,20 +463,18 @@ public sealed partial class MainWindow : Window
 
     private async Task RenameLibraryAsync(int id, string oldName)
     {
-        var input = new TextBox { Text = oldName };
+        var input = new TextBox { Text = oldName, PlaceholderText = "媒体库名称" };
         var dialog = new ContentDialog
         {
             Title = "重命名媒体库",
             Content = input,
             PrimaryButtonText = "保存",
             CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
             XamlRoot = Content.XamlRoot
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-
         var name = input.Text.Trim();
-        if (string.IsNullOrEmpty(name)) return;
+        if (string.IsNullOrEmpty(name) || name == oldName) return;
 
         await App.Services.Resolve<MediaLibraryService>().RenameLibraryAsync(id, name);
         await RefreshLibraryMenuAsync();
@@ -434,7 +485,7 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             Title = "删除媒体库",
-            Content = $"确定删除「{name}」？其中的文件夹索引会一并移除。",
+            Content = $"确定要删除媒体库「{name}」吗？媒体库中的文件索引将被移除，本地文件不会被删除。",
             PrimaryButtonText = "删除",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -456,28 +507,48 @@ public sealed partial class MainWindow : Window
 
     private bool _suppressNav;
 
-    /// <summary>Returns to the library page the user came from (same library + directory).</summary>
+    /// <summary>Returns to the previous page (or library page) the user came from.</summary>
     public void NavigateToLibrary()
     {
         if (ContentFrame.CanGoBack)
         {
             ContentFrame.GoBack();
-            SelectLibraryNavItem(suppress: true);
+            SelectNavForCurrentPage(suppress: true);
             return;
         }
-        SelectLibraryNavItem(suppress: false);
+        SelectNavForCurrentPage(suppress: false);
     }
 
-    private void SelectLibraryNavItem(bool suppress)
+    private void SelectNavForCurrentPage(bool suppress)
     {
         NavigationViewItem? match = null;
-        if (!string.IsNullOrEmpty(CurrentJellyfinViewId))
+        if (ContentFrame.Content is HomeView)
+        {
+            match = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == "home");
+        }
+        else if (ContentFrame.Content is FavoritesView)
+        {
+            match = NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == "favorites");
+        }
+        else if (ContentFrame.Content is SettingsView)
+        {
+            if (NavView.SettingsItem is NavigationViewItem sItem) match = sItem;
+        }
+        else if (!string.IsNullOrEmpty(CurrentJellyfinViewId))
+        {
             match = NavView.MenuItems.OfType<NavigationViewItem>()
                 .FirstOrDefault(i => i.Tag as string == "jf:" + CurrentJellyfinViewId);
+        }
+        else if (CurrentLibraryId > 0)
+        {
+            match = NavView.MenuItems.OfType<NavigationViewItem>()
+                .FirstOrDefault(i => i.Tag as string == "lib:" + CurrentLibraryId);
+        }
+
         match ??= NavView.MenuItems.OfType<NavigationViewItem>()
-            .FirstOrDefault(i => i.Tag as string == "lib:" + CurrentLibraryId)
-            ?? NavView.MenuItems.OfType<NavigationViewItem>()
-                .FirstOrDefault(i => (i.Tag as string)?.StartsWith("lib:") == true);
+            .FirstOrDefault(i => (i.Tag as string)?.StartsWith("lib:") == true)
+            ?? NavView.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == "home");
+
         if (match is null) return;
         _suppressNav = suppress;
         try { NavView.SelectedItem = match; }
@@ -496,6 +567,7 @@ public sealed partial class MainWindow : Window
             {
                 await flashEngine.StopAsync();
                 var jellyfin = App.Services.Resolve<JellyfinClient>();
+                manager.Player.SetHttpHeaders(jellyfin.GetPlaybackHttpHeaderFields());
                 var resume = await manager.GetResumePointAsync(jellyfin.Progress, item.ExternalId);
                 var media = new MediaFile
                 {
@@ -510,6 +582,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            manager.Player.SetHttpHeaders(null);
             var library = App.Services.Resolve<MediaLibraryService>();
             var local = await library.GetMediaAsync(item.MediaId);
             if (local is null) return;
@@ -526,13 +599,16 @@ public sealed partial class MainWindow : Window
     {
         var manager = App.Services.Resolve<PlaybackManager>();
         var flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
+        var vm = App.Services.Resolve<PlayerViewModel>();
+        vm.IsLoading = true;
+        vm.HasError = false;
+        vm.ErrorMessage = string.Empty;
 
         if (string.Equals(media.Ext, ".swf", StringComparison.OrdinalIgnoreCase))
         {
-            manager.Stop();
+            await manager.StopAsync();
             var videoHost = App.Services.Resolve<VideoSurfaceHost>();
             videoHost.Hide();
-            var vm = App.Services.Resolve<PlayerViewModel>();
             vm.IsFlashActive = true;
             vm.CurrentTitle = media.FileName;
             vm.Position = startPosition;
@@ -546,6 +622,10 @@ public sealed partial class MainWindow : Window
         var videoHost2 = App.Services.Resolve<VideoSurfaceHost>();
         videoHost2.Attach(manager.Player);
         NavigateToPlayer();
+        var queue = App.Services.Resolve<PlaybackQueueService>();
+        var directoryQueue = await App.Services.Resolve<MediaLibraryService>().GetPlaybackQueueAsync(media.Path);
+        var index = directoryQueue.FindIndex(m => string.Equals(m.Path, media.Path, StringComparison.OrdinalIgnoreCase));
+        if (directoryQueue.Count > 0) queue.SetQueue(directoryQueue, index);
         await manager.StartPlaybackAsync(media, startPosition);
     }
 

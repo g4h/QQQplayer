@@ -13,6 +13,7 @@ public partial class PlayerViewModel : ObservableObject
 {
     private readonly FlashPlaybackEngine _flashEngine;
     private readonly PlaybackManager _manager;
+    private readonly PlaybackQueueService _queue;
     private readonly MediaLibraryService _library;
     private readonly DispatcherQueue _dispatcher;
     private readonly SettingsStore _settingsStore;
@@ -44,6 +45,15 @@ public partial class PlayerViewModel : ObservableObject
 
     [ObservableProperty]
     private bool isFlashActive;
+
+    [ObservableProperty]
+    private bool isLoading;
+
+    [ObservableProperty]
+    private bool hasError;
+
+    [ObservableProperty]
+    private string errorMessage = string.Empty;
 
     [ObservableProperty]
     private bool isEnhancePanelOpen;
@@ -100,15 +110,20 @@ public partial class PlayerViewModel : ObservableObject
     public ObservableCollection<MediaTrack> AudioTracks { get; } = new();
     public ObservableCollection<MediaTrack> SubtitleTracks { get; } = new();
 
-    public PlayerViewModel(PlaybackManager manager, FlashPlaybackEngine flashEngine, MediaLibraryService library, DispatcherQueue dispatcher, SettingsStore settingsStore)
+    public PlayerViewModel(PlaybackManager manager, PlaybackQueueService queue, FlashPlaybackEngine flashEngine,
+        MediaLibraryService library, DispatcherQueue dispatcher, SettingsStore settingsStore)
     {
         _manager = manager;
+        _queue = queue;
         _flashEngine = flashEngine;
         _library = library;
         _dispatcher = dispatcher;
         _settingsStore = settingsStore;
         HasNvidiaGpu = GpuInfo.HasNvidiaGpu();
-        Volume = settingsStore.Load().Volume;
+        var loadedSettings = settingsStore.Load();
+        Volume = loadedSettings.Volume;
+        IsMuted = loadedSettings.IsMuted;
+        _manager.SetMute(loadedSettings.IsMuted);
         RefreshSkipSettings();
 
         if (!HasNvidiaGpu)
@@ -144,9 +159,13 @@ public partial class PlayerViewModel : ObservableObject
             _dispatcher.TryEnqueue(() =>
             {
                 IsFlashActive = false;
+                IsScrubbing = false;
                 CurrentTitle = media.FileName;
                 HasMedia = true;
                 IsPlaying = true;
+                IsLoading = false;
+                HasError = false;
+                ErrorMessage = string.Empty;
             });
             _ = RefreshAdjacentAsync(media);
         };
@@ -154,6 +173,7 @@ public partial class PlayerViewModel : ObservableObject
         {
             if (IsFlashActive) return;
             IsPlaying = false;
+            IsLoading = false;
             if (reason == PlaybackEndedReason.Stopped)
             {
                 _currentPlayingMedia = null;
@@ -162,13 +182,32 @@ public partial class PlayerViewModel : ObservableObject
                 CanPlayPrevious = false;
                 CanPlayNext = false;
             }
+            else if (reason == PlaybackEndedReason.Failed)
+            {
+                HasError = true;
+                if (string.IsNullOrEmpty(ErrorMessage)) ErrorMessage = "播放失败，无法解码视频或文件不存在";
+            }
             else if (reason == PlaybackEndedReason.Completed)
             {
                 _ = AutoPlayNextAsync(endedMedia);
             }
         });
-        _manager.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) IsPlaying = false; });
-        _manager.FileReady += () => _dispatcher.TryEnqueue(RefreshTracks);
+        _manager.ErrorOccurred += msg => _dispatcher.TryEnqueue(() =>
+        {
+            if (!IsFlashActive)
+            {
+                IsPlaying = false;
+                IsLoading = false;
+                HasError = true;
+                ErrorMessage = string.IsNullOrWhiteSpace(msg) ? "播放发生未知错误" : msg;
+            }
+        });
+        _manager.FileReady += () => _dispatcher.TryEnqueue(() =>
+        {
+            IsLoading = false;
+            HasError = false;
+            RefreshTracks();
+        });
 
         // Flash Engine events
         _flashEngine.PositionChanged += p => _dispatcher.TryEnqueue(() =>
@@ -187,9 +226,13 @@ public partial class PlayerViewModel : ObservableObject
             _dispatcher.TryEnqueue(() =>
             {
                 IsFlashActive = true;
+                IsScrubbing = false;
                 CurrentTitle = media.FileName;
                 HasMedia = true;
                 IsPlaying = true;
+                IsLoading = false;
+                HasError = false;
+                ErrorMessage = string.Empty;
             });
             _ = RefreshAdjacentAsync(media);
         };
@@ -201,6 +244,7 @@ public partial class PlayerViewModel : ObservableObject
             }
             if (!IsFlashActive) return;
             IsPlaying = false;
+            IsLoading = false;
             if (reason == PlaybackEndedReason.Stopped)
             {
                 _currentPlayingMedia = null;
@@ -210,12 +254,26 @@ public partial class PlayerViewModel : ObservableObject
                 CanPlayPrevious = false;
                 CanPlayNext = false;
             }
+            else if (reason == PlaybackEndedReason.Failed)
+            {
+                HasError = true;
+                if (string.IsNullOrEmpty(ErrorMessage)) ErrorMessage = "Flash 动画加载失败";
+            }
             else if (reason == PlaybackEndedReason.Completed)
             {
                 _ = AutoPlayNextAsync(endedMedia);
             }
         });
-        _flashEngine.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => { if (IsFlashActive) IsPlaying = false; });
+        _flashEngine.ErrorOccurred += msg => _dispatcher.TryEnqueue(() =>
+        {
+            if (IsFlashActive)
+            {
+                IsPlaying = false;
+                IsLoading = false;
+                HasError = true;
+                ErrorMessage = msg;
+            }
+        });
     }
 
     private async Task AutoPlayNextAsync(QQPlayer.Data.Entities.MediaFile endedMedia)
@@ -267,10 +325,20 @@ public partial class PlayerViewModel : ObservableObject
     {
         var current = _currentPlayingMedia ?? (IsFlashActive ? _flashEngine.CurrentMedia : _manager.CurrentMedia);
         if (current is null) return;
-        var prev = await _library.GetAdjacentMediaAsync(current, -1);
-        if (prev is null) return;
-        var resume = prev.Id > 0 ? await _manager.GetResumePointAsync(prev) : null;
-        PlayMediaRequested?.Invoke(prev, resume ?? 0);
+        if (_queue.TryLocate(current))
+        {
+            var prev = _queue.GetRelative(-1);
+            if (prev is not null)
+            {
+                var resume = prev.Id > 0 ? await _manager.GetResumePointAsync(prev) : null;
+                PlayMediaRequested?.Invoke(prev, resume ?? 0);
+                return;
+            }
+        }
+        var fallbackPrev = await _library.GetAdjacentMediaAsync(current, -1);
+        if (fallbackPrev is null) return;
+        var fbResume = fallbackPrev.Id > 0 ? await _manager.GetResumePointAsync(fallbackPrev) : null;
+        PlayMediaRequested?.Invoke(fallbackPrev, fbResume ?? 0);
     }
 
     [RelayCommand]
@@ -278,10 +346,20 @@ public partial class PlayerViewModel : ObservableObject
     {
         var current = _currentPlayingMedia ?? (IsFlashActive ? _flashEngine.CurrentMedia : _manager.CurrentMedia);
         if (current is null) return;
-        var next = await _library.GetAdjacentMediaAsync(current, 1);
-        if (next is null) return;
-        var resume = next.Id > 0 ? await _manager.GetResumePointAsync(next) : null;
-        PlayMediaRequested?.Invoke(next, resume ?? 0);
+        if (_queue.TryLocate(current))
+        {
+            var next = _queue.GetRelative(1);
+            if (next is not null)
+            {
+                var resume = next.Id > 0 ? await _manager.GetResumePointAsync(next) : null;
+                PlayMediaRequested?.Invoke(next, resume ?? 0);
+                return;
+            }
+        }
+        var fallbackNext = await _library.GetAdjacentMediaAsync(current, 1);
+        if (fallbackNext is null) return;
+        var fbResume = fallbackNext.Id > 0 ? await _manager.GetResumePointAsync(fallbackNext) : null;
+        PlayMediaRequested?.Invoke(fallbackNext, fbResume ?? 0);
     }
 
     [RelayCommand]
@@ -318,9 +396,31 @@ public partial class PlayerViewModel : ObservableObject
     {
         if (IsFlashActive) _flashEngine.SetVolume(value ? 0 : Volume);
         _manager.SetMute(value);
+        _volCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _volCts = cts;
+        _ = PersistMuteAsync(value, cts.Token);
     }
 
-    partial void OnSpeedChanged(double value) => _manager.SetSpeed(value);
+    private async Task PersistMuteAsync(bool value, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(300, ct);
+            var settings = _settingsStore.Load();
+            settings.IsMuted = value;
+            _settingsStore.Save(settings);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    partial void OnSpeedChanged(double value)
+    {
+        if (IsFlashActive) _flashEngine.SetSpeed(value);
+        else _manager.SetSpeed(value);
+    }
 
     partial void OnIsUpscaleEnabledChanged(bool value)
     {

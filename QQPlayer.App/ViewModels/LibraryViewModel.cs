@@ -16,6 +16,7 @@ public partial class LibraryItemViewModel : ObservableObject
     public string Ext { get; }
     public string Source { get; }
     public string? ExternalId { get; }
+    public bool IsJellyfin => Source == "jellyfin";
     public string PlayKey => Source == "jellyfin" && !string.IsNullOrEmpty(ExternalId)
         ? "jf:" + ExternalId
         : "local:" + MediaId;
@@ -108,6 +109,10 @@ public partial class LibraryItemViewModel : ObservableObject
         }
     }
 
+    public bool IsSwf => string.Equals(Ext, ".swf", StringComparison.OrdinalIgnoreCase);
+
+    public string ItemIconGlyph => IsSwf ? "\uE945" : "\uE8B7";
+
     public Microsoft.UI.Xaml.Visibility RemainingVisibility => string.IsNullOrEmpty(RemainingText)
         ? Microsoft.UI.Xaml.Visibility.Collapsed
         : Microsoft.UI.Xaml.Visibility.Visible;
@@ -180,6 +185,15 @@ public partial class LibraryViewModel : ObservableObject
     private bool isEmpty;
 
     [ObservableProperty]
+    private bool isLoading;
+
+    [ObservableProperty]
+    private bool hasError;
+
+    [ObservableProperty]
+    private string errorMessage = string.Empty;
+
+    [ObservableProperty]
     private bool isScanning;
 
     [ObservableProperty]
@@ -236,7 +250,7 @@ public partial class LibraryViewModel : ObservableObject
         _playback.PlaybackEnded += (_, _) => _dispatcher.TryEnqueue(() =>
         {
             SetPlaying(string.Empty);
-            if (IsJellyfin) _ = LoadCurrentDirectoryAsync();
+            _ = LoadCurrentDirectoryAsync();
         });
     }
 
@@ -274,10 +288,12 @@ public partial class LibraryViewModel : ObservableObject
         {
             await LoadCurrentDirectoryCoreAsync();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             ApplyOnUi(() =>
             {
+                HasError = true;
+                ErrorMessage = $"加载媒体库失败：{ex.Message}";
                 IsEmpty = Items.Count == 0 && SubDirectories.Count == 0;
                 ContentUpdated?.Invoke();
             });
@@ -335,7 +351,7 @@ public partial class LibraryViewModel : ObservableObject
         }
         else
         {
-            subDirs = SafeEnumerateDirectories(dir)
+            subDirs = (await Task.Run(() => SafeEnumerateDirectories(dir), CancellationToken.None))
                 .Select(p => (Path: p, Hidden: MediaLibraryService.IsHiddenPath(p, hidden), Played: false))
                 .Where(x => showHidden || !x.Hidden)
                 .ToList();
@@ -351,6 +367,8 @@ public partial class LibraryViewModel : ObservableObject
             if (version != _loadVersion) return;
 
             IsSearching = false;
+            HasError = false;
+            ErrorMessage = string.Empty;
             ApplyDirectories(subDirs);
             ApplyItems(Items, items);
             ApplyItems(ContinueWatching, continueWatching);
@@ -386,15 +404,28 @@ public partial class LibraryViewModel : ObservableObject
                 ApplyBreadcrumbs(crumbs);
                 Breadcrumb = JellyfinRootName + "（未连接）";
                 CanGoUp = false;
-                IsEmpty = true;
+                IsEmpty = false;
+                HasError = true;
+                ErrorMessage = "Jellyfin 未连接或未配置，请在设置中配置服务器";
+                IsLoading = false;
                 ContentUpdated?.Invoke();
             });
             return;
         }
 
+        ApplyOnUi(() =>
+        {
+            if (version != _loadVersion) return;
+            IsLoading = true;
+            HasError = false;
+            ErrorMessage = string.Empty;
+        });
+
+        string? error = null;
         try
         {
             var children = await _jellyfin.GetChildrenAsync(parent);
+            var playable = new List<QQPlayer.Core.Jellyfin.JellyfinItem>();
             foreach (var child in children)
             {
                 var folderish = child.IsFolder || child.Type is "Series" or "Season" or "BoxSet" or "Folder"
@@ -402,37 +433,59 @@ public partial class LibraryViewModel : ObservableObject
                 if (folderish)
                     subDirs.Add(("jf:" + child.Id + "|" + child.Name, false, child.UserData?.IsFolderWatched ?? false));
                 else
-                    items.Add(ToJellyfinLibraryItem(child));
+                    playable.Add(child);
             }
+            items = (await Task.WhenAll(playable.Select(ToJellyfinLibraryItemAsync))).ToList();
 
             if (string.Equals(parent, JellyfinRootId, StringComparison.OrdinalIgnoreCase))
             {
                 var resume = await _jellyfin.GetResumeAsync(JellyfinRootId);
-                continueWatching = resume.Select(ToJellyfinLibraryItem).ToList();
+                continueWatching = (await Task.WhenAll(resume.Select(ToJellyfinLibraryItemAsync))).ToList();
             }
         }
-        catch
+        catch (HttpRequestException ex)
         {
+            error = $"无法连接到 Jellyfin 服务器: {ex.Message}";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            error = "Jellyfin 服务器返回了无法解析的响应";
+        }
+        catch (Exception ex)
+        {
+            error = $"加载 Jellyfin 媒体失败: {ex.Message}";
         }
 
         ApplyOnUi(() =>
         {
             if (version != _loadVersion) return;
+            IsLoading = false;
             IsSearching = false;
-            ApplyDirectories(subDirs);
-            ApplyItems(Items, items);
-            ApplyItems(ContinueWatching, continueWatching);
-            ShowContinueWatching = continueWatching.Count > 0;
-            ApplyBreadcrumbs(crumbs);
-            Breadcrumb = JellyfinRootName;
-            CanGoUp = canGoUp;
-            IsEmpty = Items.Count == 0 && SubDirectories.Count == 0 && !ShowContinueWatching;
-            ApplyPlayingBadge();
+            if (!string.IsNullOrEmpty(error))
+            {
+                HasError = true;
+                ErrorMessage = error;
+                IsEmpty = false;
+            }
+            else
+            {
+                HasError = false;
+                ErrorMessage = string.Empty;
+                ApplyDirectories(subDirs);
+                ApplyItems(Items, items);
+                ApplyItems(ContinueWatching, continueWatching);
+                ShowContinueWatching = continueWatching.Count > 0;
+                ApplyBreadcrumbs(crumbs);
+                Breadcrumb = JellyfinRootName;
+                CanGoUp = canGoUp;
+                IsEmpty = Items.Count == 0 && SubDirectories.Count == 0 && !ShowContinueWatching;
+                ApplyPlayingBadge();
+            }
             ContentUpdated?.Invoke();
         });
     }
 
-    private LibraryItem ToJellyfinLibraryItem(QQPlayer.Core.Jellyfin.JellyfinItem child)
+    private async Task<LibraryItem> ToJellyfinLibraryItemAsync(QQPlayer.Core.Jellyfin.JellyfinItem child)
     {
         var dur = child.DurationSeconds;
         var played = child.UserData?.IsItemWatched ?? false;
@@ -442,10 +495,10 @@ public partial class LibraryViewModel : ObservableObject
             : child.UserData?.PlayedPercentage is { } pct
                 ? Math.Clamp(pct / 100.0, 0, 1)
                 : QQPlayer.Core.Policies.ResumePolicy.GetProgressFraction(pos, dur ?? 0);
+        var imagePath = await _jellyfin.GetImagePathAsync(child.Id);
         return new LibraryItem(
             0, _jellyfin.GetStreamUrl(child.Id), child.Name, child.Name, ".jellyfin",
-            dur, null, null, fraction, played,
-            _jellyfin.GetImageUrl(child.Id),
+            dur, null, null, fraction, played, imagePath,
             QQPlayer.Core.Jellyfin.JellyfinClient.SourceName, child.Id);
     }
 
@@ -457,10 +510,9 @@ public partial class LibraryViewModel : ObservableObject
         {
             try
             {
-                items = (await _jellyfin.SearchAsync(query, JellyfinRootId))
-                    .Where(i => i.IsPlayable)
-                    .Select(ToJellyfinLibraryItem)
-                    .ToList();
+                var results = (await _jellyfin.SearchAsync(query, JellyfinRootId))
+                    .Where(i => i.IsPlayable);
+                items = (await Task.WhenAll(results.Select(ToJellyfinLibraryItemAsync))).ToList();
             }
             catch { items = new List<LibraryItem>(); }
         }
@@ -679,6 +731,25 @@ public partial class LibraryViewModel : ObservableObject
             CurrentDirectory = string.Empty;
         }
         await LoadCurrentDirectoryAsync();
+    }
+
+    public async Task ToggleItemWatchedAsync(LibraryItemViewModel item)
+    {
+        if (item is null) return;
+        var nextCompleted = !item.Completed;
+        item.Completed = nextCompleted;
+
+        if (item.IsJellyfin && !string.IsNullOrEmpty(item.ExternalId))
+        {
+            if (nextCompleted)
+                await _jellyfin.MarkPlayedAsync(item.ExternalId);
+            else
+                await _jellyfin.MarkUnplayedAsync(item.ExternalId);
+        }
+        else if (item.MediaId > 0)
+        {
+            await _library.SetMediaCompletedAsync(item.MediaId, nextCompleted, item.Duration ?? 0);
+        }
     }
 
     private void ApplyBreadcrumbs(List<BreadcrumbSegment> crumbs)

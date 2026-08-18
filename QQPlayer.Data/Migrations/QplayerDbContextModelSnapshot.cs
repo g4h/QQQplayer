@@ -100,6 +100,9 @@ namespace QQPlayer.Data.Migrations
 
                     b.Property<int>("LibraryId")
                         .HasColumnType("INTEGER");
+                    b.Property<int?>("LibraryFolderId")
+
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("ModifiedAt")
                         .HasColumnType("TEXT");
@@ -118,6 +121,7 @@ namespace QQPlayer.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+                    b.HasIndex("LibraryFolderId");
 
                     b.HasIndex("Path")
                         .IsUnique();
@@ -230,6 +234,8 @@ namespace QQPlayer.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Completed", "LastPlayedAt");
+
                     b.HasIndex("MediaId")
                         .IsUnique();
 
@@ -286,6 +292,16 @@ namespace QQPlayer.Data.Migrations
                     b.Navigation("Library");
                 });
 
+            modelBuilder.Entity("QQPlayer.Data.Entities.MediaFile", b =>
+                {
+                    b.HasOne("QQPlayer.Data.Entities.LibraryFolder", "LibraryFolder")
+                        .WithMany("MediaFiles")
+                        .HasForeignKey("LibraryFolderId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("LibraryFolder");
+                });
+
             modelBuilder.Entity("QQPlayer.Data.Entities.Metadata", b =>
                 {
                     b.HasOne("QQPlayer.Data.Entities.MediaFile", "Media")
@@ -327,6 +343,7 @@ namespace QQPlayer.Data.Migrations
             modelBuilder.Entity("QQPlayer.Data.Entities.LibraryFolder", b =>
                 {
                     b.Navigation("Folders");
+                    b.Navigation("MediaFiles");
                 });
 
             modelBuilder.Entity("QQPlayer.Data.Entities.MediaFile", b =>

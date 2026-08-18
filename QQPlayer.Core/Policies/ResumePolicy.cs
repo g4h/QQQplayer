@@ -4,7 +4,7 @@ namespace QQPlayer.Core.Policies;
 public static class ResumePolicy
 {
     /// <summary>Ignore progress shorter than this (treated as not started).</summary>
-    public const double MinResumePositionSeconds = 10.0;
+    public const double MinResumePositionSeconds = 5.0;
 
     /// <summary>Skip resume when this close to the end (effectively finished).</summary>
     public const double EndToleranceSeconds = 15.0;

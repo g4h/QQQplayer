@@ -14,5 +14,65 @@
                   Visibility="Collapsed"
                   HorizontalAlignment="Stretch"
                   VerticalAlignment="Stretch" />
+
+        <!-- Compact status surfaces keep playback context visible without covering the whole viewport. -->
+        <Border
+            x:Name="LoadingState"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="16,24"
+            Padding="14,10"
+            Background="{StaticResource OverlayBackgroundBrush}"
+            BorderBrush="{StaticResource CardBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource DefaultCornerRadius}"
+            IsHitTestVisible="False"
+            Visibility="Collapsed"
+            AutomationProperties.LiveSetting="Polite">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ProgressRing Width="18" Height="18" IsActive="{Binding IsLoading}" />
+                <TextBlock Text="正在加载媒体…" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
+        <Border
+            x:Name="ErrorState"
+            MaxWidth="520"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="16,24"
+            Padding="16,12"
+            Background="{StaticResource OverlayBackgroundBrush}"
+            BorderBrush="{StaticResource CardBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource DefaultCornerRadius}"
+            Visibility="Collapsed"
+            AutomationProperties.LiveSetting="Assertive">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE783;" FontFamily="Segoe Fluent Icons" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="播放失败" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding ErrorMessage}" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" MaxLines="3" />
+                    </StackPanel>
+                </Grid>
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                    <Button Click="OnRetryClick" AutomationProperties.Name="重试播放" ToolTipService.ToolTip="重试播放">
+                        <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" />
+                    </Button>
+                    <Button Click="OnBackClick" AutomationProperties.Name="返回媒体库" ToolTipService.ToolTip="返回媒体库">
+                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Page>

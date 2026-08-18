@@ -33,7 +33,7 @@ public static class Program
             $"got {TitleCleaner.ParseSeasonEpisode("show.s01e02.mkv")}");
 
         Check("resume-completed-null", ResumePolicy.GetResumePoint(500, 1000, true) is null);
-        Check("resume-too-short-null", ResumePolicy.GetResumePoint(5, 1000, false) is null);
+        Check("resume-too-short-null", ResumePolicy.GetResumePoint(3, 1000, false) is null);
         Check("resume-at-end-null", ResumePolicy.GetResumePoint(990, 1000, false) is null);
         Check("resume-ok", ResumePolicy.GetResumePoint(300, 1000, false) == 300);
         Check("resume-fraction", Math.Abs(ResumePolicy.GetProgressFraction(250, 1000) - 0.25) < 1e-9);
@@ -145,6 +145,17 @@ public static class Program
         await history.SaveProgressAsync(mediaId, 300, 600);
         Check("history-reopen-resume", await history.GetResumePointAsync(mediaId) == 300);
 
+        // Test SetMediaCompletedAsync and persistence
+        await library.SetMediaCompletedAsync(mediaId, true, 600);
+        var itemAfterWatched = (await library.GetLibraryItemsAsync()).First(i => i.MediaId == mediaId);
+        Check("media-set-completed-true", itemAfterWatched.Completed == true, $"got {itemAfterWatched.Completed}");
+        await library.SetMediaCompletedAsync(mediaId, false);
+        var itemAfterUnwatched = (await library.GetLibraryItemsAsync()).First(i => i.MediaId == mediaId);
+        Check("media-set-completed-false", itemAfterUnwatched.Completed == false, $"got {itemAfterUnwatched.Completed}");
+
+        // Save progress again to test continue watching
+        await history.SaveProgressAsync(mediaId, 300, 600);
+
         // Watcher-style incremental op.
         var f4 = Path.Combine(mediaDir, "Added.Later.mkv");
         await File.WriteAllBytesAsync(f4, new byte[512]);
@@ -162,6 +173,31 @@ public static class Program
         await library.RemoveFolderAsync(folder!.Id);
         items = await library.GetLibraryItemsAsync();
         Check("remove-folder-cascades", items.Count == 0, $"got {items.Count}");
+
+        var cwAfterRemove = await library.GetContinueWatchingAsync(1);
+        Check("cw-after-remove-folder-empty", cwAfterRemove.Count == 0, $"got {cwAfterRemove.Count}");
+        var summariesAfterRemove = await library.GetLibrarySummariesWithContinueWatchingAsync();
+        Check("summary-cw-after-remove-empty", summariesAfterRemove[0].ContinueWatching.Count == 0, $"got {summariesAfterRemove[0].ContinueWatching.Count}");
+
+        // Test CleanupOrphanFilesAsync
+        var f5 = Path.Combine(mediaDir, "Orphan.mkv");
+        await File.WriteAllBytesAsync(f5, new byte[512]);
+        var folder2 = await library.AddFolderAsync(1, mediaDir, recursive: true);
+        await library.UpsertFileAsync(f5);
+        var orphanMedia = (await library.GetLibraryItemsAsync()).First();
+        await history.SaveProgressAsync(orphanMedia.MediaId, 100, 500);
+
+        // Manually delete folder row from db to simulate leftover orphan
+        await using (var db = factory())
+        {
+            var folderRow = await db.LibraryFolders.FindAsync(folder2!.Id);
+            if (folderRow != null) { db.LibraryFolders.Remove(folderRow); await db.SaveChangesAsync(); }
+        }
+
+        var cleanedCount = await library.CleanupOrphanFilesAsync();
+        Check("cleanup-orphans-removed", cleanedCount >= 1, $"got {cleanedCount}");
+        var cwAfterOrphanClean = await library.GetContinueWatchingAsync(1);
+        Check("cw-after-orphan-clean-empty", cwAfterOrphanClean.Count == 0, $"got {cwAfterOrphanClean.Count}");
 
         await library.DisposeAsync();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

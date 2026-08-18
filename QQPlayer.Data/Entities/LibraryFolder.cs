@@ -12,4 +12,5 @@ public class LibraryFolder
 
     public Library Library { get; set; } = null!;
     public List<MediaFolder> Folders { get; set; } = new();
+    public List<MediaFile> MediaFiles { get; set; } = new();
 }

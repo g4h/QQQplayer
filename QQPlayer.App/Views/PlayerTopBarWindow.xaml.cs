@@ -39,6 +39,7 @@ public sealed partial class PlayerTopBarWindow : Window
 
     private readonly IntPtr _hwnd;
     private bool _isVisible;
+    private bool _topmost;
     private WndProcDelegate? _proc;
     private IntPtr _baseProc;
     private IntPtr _handCursor;
@@ -48,6 +49,7 @@ public sealed partial class PlayerTopBarWindow : Window
     public event Action<int>? KeyDown;
 
     private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
     private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
@@ -73,6 +75,16 @@ public sealed partial class PlayerTopBarWindow : Window
 
         SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 320, 42, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
+
+    /// <summary>Owns this window to the app window so it stays above it but not other apps.</summary>
+    public void SetOwner(IntPtr ownerHwnd)
+    {
+        if (ownerHwnd != IntPtr.Zero)
+            _ = SetWindowLongPtr(_hwnd, GWLP_HWNDPARENT, ownerHwnd);
+    }
+
+    /// <summary>True keeps the top bar topmost (fullscreen).</summary>
+    public void SetTopmost(bool topmost) => _topmost = topmost;
 
     private IntPtr TopBarWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {

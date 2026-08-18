@@ -78,10 +78,10 @@ public partial class LibraryCardViewModel : ObservableObject
     {
         if (isJellyfin) return "\uE774"; // Globe/Network
         var lower = name.ToLowerInvariant();
-        if (lower.Contains("电影") || lower.Contains("movie") || lower.Contains("film")) return "\uE714"; // Movie
+        if (lower.Contains("电影") || lower.Contains("movie") || lower.Contains("film")) return "\uE8B8"; // Movie / Film
         if (lower.Contains("剧") || lower.Contains("tv") || lower.Contains("show") || lower.Contains("连续剧")) return "\uE7F4"; // TV
-        if (lower.Contains("动") || lower.Contains("漫") || lower.Contains("anime")) return "\uE790"; // Palette/Fun
-        if (lower.Contains("课") || lower.Contains("flash") || lower.Contains("swf") || lower.Contains("教程")) return "\uE749"; // Reading
+        if (lower.Contains("动") || lower.Contains("漫") || lower.Contains("anime")) return "\uE786"; // Animation / Slideshow
+        if (lower.Contains("课") || lower.Contains("flash") || lower.Contains("swf") || lower.Contains("教程")) return "\uE945"; // Flash / Courseware
         if (lower.Contains("音") || lower.Contains("music") || lower.Contains("歌")) return "\uE8D6"; // Audio
         if (lower.Contains("记录") || lower.Contains("doc")) return "\uE8A5"; // Document
         return "\uE8B7"; // Default Library Folder
@@ -230,7 +230,7 @@ public partial class HomeViewModel : ObservableObject
         _dispatcher.TryEnqueue(() => _ = LoadAsync());
     }
 
-    private LibraryItem ToJellyfinLibraryItem(QQPlayer.Core.Jellyfin.JellyfinItem child)
+    private async Task<LibraryItem> ToJellyfinLibraryItemAsync(QQPlayer.Core.Jellyfin.JellyfinItem child)
     {
         var dur = child.DurationSeconds;
         var played = child.UserData?.IsItemWatched ?? false;
@@ -240,10 +240,10 @@ public partial class HomeViewModel : ObservableObject
             : child.UserData?.PlayedPercentage is { } pct
                 ? Math.Clamp(pct / 100.0, 0, 1)
                 : QQPlayer.Core.Policies.ResumePolicy.GetProgressFraction(pos, dur ?? 0);
+        var imagePath = await _jellyfin.GetImagePathAsync(child.Id);
         return new LibraryItem(
             0, _jellyfin.GetStreamUrl(child.Id), child.Name, child.Name, ".jellyfin",
-            dur, null, null, fraction, played,
-            _jellyfin.GetImageUrl(child.Id),
+            dur, null, null, fraction, played, imagePath,
             QQPlayer.Core.Jellyfin.JellyfinClient.SourceName, child.Id);
     }
 
@@ -309,7 +309,8 @@ public partial class HomeViewModel : ObservableObject
                             LibraryName = "Jellyfin 正在播放",
                             IsJellyfin = true
                         };
-                        jfGroup.SetItems(jfContinue.Select(item => new LibraryItemViewModel(ToJellyfinLibraryItem(item))));
+                        var jfItems = await Task.WhenAll(jfContinue.Select(ToJellyfinLibraryItemAsync));
+                        jfGroup.SetItems(jfItems.Select(item => new LibraryItemViewModel(item)));
                         groupList.Add(jfGroup);
                     }
                 }
@@ -391,7 +392,8 @@ public partial class HomeViewModel : ObservableObject
                             LibraryName = "Jellyfin 正在播放",
                             IsJellyfin = true
                         };
-                        jfGroup.SetItems(jfContinue.Select(item => new LibraryItemViewModel(ToJellyfinLibraryItem(item))));
+                        var jfItems = await Task.WhenAll(jfContinue.Select(ToJellyfinLibraryItemAsync));
+                        jfGroup.SetItems(jfItems.Select(item => new LibraryItemViewModel(item)));
                         groupList.Add(jfGroup);
                     }
                 }

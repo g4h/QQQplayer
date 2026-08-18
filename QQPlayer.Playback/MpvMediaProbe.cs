@@ -3,12 +3,14 @@ using QQPlayer.Core.Services;
 
 namespace QQPlayer.Playback;
 
-/// <summary>Probes container/codec metadata with a reused headless libmpv instance.</summary>
+/// <summary>Probes container/codec metadata with a small pool of headless libmpv instances.</summary>
 public sealed class MpvMediaProbe : IMediaProbe, IDisposable
 {
+    private const int PoolSize = 2;
     private readonly ILogger? _logger;
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private MpvInstance? _mpv;
+    private readonly SemaphoreSlim _gate = new(PoolSize, PoolSize);
+    private readonly MpvInstance?[] _pool = new MpvInstance?[PoolSize];
+    private int _next;
 
     public MpvMediaProbe(ILogger? logger = null)
     {
@@ -17,10 +19,11 @@ public sealed class MpvMediaProbe : IMediaProbe, IDisposable
 
     public async Task<MediaProbeResult?> ProbeAsync(string filePath, CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        var slot = Interlocked.Increment(ref _next) % PoolSize;
         try
         {
-            var mpv = EnsureInstance();
+            var mpv = EnsureInstance(slot);
             var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnLoaded() => done.TrySetResult(true);
             void OnEnd(int reason, int _)
@@ -57,7 +60,7 @@ public sealed class MpvMediaProbe : IMediaProbe, IDisposable
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "Probe failed for {File}", filePath);
-            Reset();
+            Reset(slot);
             return null;
         }
         finally
@@ -66,9 +69,9 @@ public sealed class MpvMediaProbe : IMediaProbe, IDisposable
         }
     }
 
-    private MpvInstance EnsureInstance()
+    private MpvInstance EnsureInstance(int slot)
     {
-        if (_mpv is not null) return _mpv;
+        if (_pool[slot] is { } existing) return existing;
         var mpv = new MpvInstance(_logger);
         mpv.SetOption("vo", "null");
         mpv.SetOption("ao", "null");
@@ -78,23 +81,19 @@ public sealed class MpvMediaProbe : IMediaProbe, IDisposable
         mpv.SetOption("idle", "yes");
         mpv.Initialize();
         mpv.StartEventPump();
-        _mpv = mpv;
+        _pool[slot] = mpv;
         return mpv;
     }
 
-    private void Reset()
+    private void Reset(int slot)
     {
-        try { _mpv?.Dispose(); } catch { }
-        _mpv = null;
+        try { _pool[slot]?.Dispose(); } catch { }
+        _pool[slot] = null;
     }
 
     public void Dispose()
     {
-        if (_gate.Wait(200))
-        {
-            try { Reset(); }
-            finally { _gate.Release(); }
-        }
+        for (var i = 0; i < PoolSize; i++) Reset(i);
         try { _gate.Dispose(); } catch { }
     }
 }

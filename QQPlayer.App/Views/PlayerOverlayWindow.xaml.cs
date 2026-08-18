@@ -25,12 +25,14 @@ public sealed partial class PlayerOverlayWindow : Window
 
     private readonly IntPtr _hwnd;
     private bool _isVisible;
+    private bool _topmost;
 
     public event Action? BackRequested;
     public event Action? UserActivity;
     public event Action<int>? KeyDown;
 
     private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
     public PlayerOverlayWindow()
     {
@@ -49,6 +51,16 @@ public sealed partial class PlayerOverlayWindow : Window
 
         SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 640, 76, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
+
+    /// <summary>Owns this window to the app window so it stays above it but not other apps.</summary>
+    public void SetOwner(IntPtr ownerHwnd)
+    {
+        if (ownerHwnd != IntPtr.Zero)
+            _ = SetWindowLongPtr(_hwnd, GWLP_HWNDPARENT, ownerHwnd);
+    }
+
+    /// <summary>True keeps the overlay topmost (fullscreen).</summary>
+    public void SetTopmost(bool topmost) => _topmost = topmost;
 
     private int _lastX = -32000, _lastY = -32000, _lastW = 640, _lastH = 76;
 

@@ -155,16 +155,23 @@ public sealed class MpvInstance : IDisposable
         lock (_obsLock)
         {
             id = _nextObservationId++;
+        }
+        var err = MpvNative.mpv_observe_property(_handle, id, name, format);
+        if (err < 0)
+            throw new InvalidOperationException($"observe '{name}': {MpvNative.ErrorString(err)}");
+        lock (_obsLock)
+        {
             _observations[id] = (name, handler);
         }
-        MpvNative.mpv_observe_property(_handle, id, name, format);
         return id;
     }
 
     public void Unobserve(ulong id)
     {
         if (id == 0) return;
-        MpvNative.mpv_unobserve_property(_handle, id);
+        var err = MpvNative.mpv_unobserve_property(_handle, id);
+        if (err < 0)
+            throw new InvalidOperationException($"unobserve {id}: {MpvNative.ErrorString(err)}");
         lock (_obsLock) _observations.Remove(id);
     }
 
@@ -239,11 +246,28 @@ public sealed class MpvInstance : IDisposable
 
     public void Dispose()
     {
-        if (_handle == IntPtr.Zero) return;
+        var h = _handle;
+        if (h == IntPtr.Zero) return;
         _running = false;
-        MpvNative.mpv_wakeup(_handle);
-        _eventThread?.Join(500);
-        MpvNative.mpv_terminate_destroy(_handle);
-        _handle = IntPtr.Zero;
+
+        lock (_obsLock)
+        {
+            foreach (var id in _observations.Keys.ToList())
+            {
+                var err = MpvNative.mpv_unobserve_property(h, id);
+                if (err < 0) _logger?.LogWarning("mpv unobserve {Id} failed: {Error}", id, MpvNative.ErrorString(err));
+            }
+            _observations.Clear();
+        }
+
+        MpvNative.mpv_wakeup(h);
+        var thread = _eventThread;
+        if (thread is not null && thread.IsAlive && !thread.Join(TimeSpan.FromSeconds(5)))
+        {
+            throw new TimeoutException("mpv event pump did not stop; native handle was left alive to avoid use-after-free");
+        }
+
+        if (Interlocked.CompareExchange(ref _handle, IntPtr.Zero, h) == h)
+            MpvNative.mpv_terminate_destroy(h);
     }
 }

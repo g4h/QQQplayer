@@ -10,10 +10,14 @@ public sealed partial class PlayerControlBar : UserControl
     private PlayerViewModel _vm = null!;
     private bool _scrubbing;
     private bool _enhancingSyncing;
+    private double _scrubValue;
 
     public PlayerControlBar()
     {
         InitializeComponent();
+        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerPressed), true);
+        SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerReleased), true);
+        SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerCaptureLost), true);
         DataContextChanged += (_, _) => OnDataContextChanged();
     }
 
@@ -35,16 +39,14 @@ public sealed partial class PlayerControlBar : UserControl
             _vm.PropertyChanged += OnVmPropertyChanged;
             _vm.TracksChanged += RebuildTrackMenus;
 
-            SeekSlider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerPressed), true);
-            SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerReleased), true);
-            SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSeekPointerCaptureLost), true);
         }
 
         SyncPlayPauseIcon();
-        SyncTimeTexts();
+        SyncPosition();
         SyncAdjacent();
         SyncEnhanceControls();
         SyncSkipTooltips();
+        SyncFlashMode();
         RebuildTrackMenus();
     }
 
@@ -57,7 +59,7 @@ public sealed partial class PlayerControlBar : UserControl
                 break;
             case nameof(PlayerViewModel.Position):
             case nameof(PlayerViewModel.Duration):
-                if (!_scrubbing) SyncTimeTexts();
+                SyncPosition();
                 break;
             case nameof(PlayerViewModel.IsMuted):
                 MuteIcon.Glyph = _vm.IsMuted ? "\uE74F" : "\uE767";
@@ -76,7 +78,19 @@ public sealed partial class PlayerControlBar : UserControl
             case nameof(PlayerViewModel.SkipForwardSeconds):
                 SyncSkipTooltips();
                 break;
+            case nameof(PlayerViewModel.IsFlashActive):
+                SyncFlashMode();
+                break;
         }
+    }
+
+    private void SyncFlashMode()
+    {
+        if (_vm is null) return;
+        var flash = _vm.IsFlashActive;
+        if (EnhanceButton is not null) EnhanceButton.Visibility = flash ? Visibility.Collapsed : Visibility.Visible;
+        if (AudioButton is not null) AudioButton.Visibility = flash ? Visibility.Collapsed : Visibility.Visible;
+        if (SubButton is not null) SubButton.Visibility = flash ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void SyncSkipTooltips()
@@ -91,8 +105,23 @@ public sealed partial class PlayerControlBar : UserControl
         PlayPauseIcon.Glyph = _vm.IsPlaying ? "\uE769" : "\uE768";
     }
 
+    private void SyncPosition()
+    {
+        if (_vm is null || _scrubbing) return;
+        if (Math.Abs(SeekSlider.Maximum - _vm.Duration) > 0.01)
+        {
+            SeekSlider.Maximum = Math.Max(0, _vm.Duration);
+        }
+        if (Math.Abs(SeekSlider.Value - _vm.Position) > 0.05)
+        {
+            SeekSlider.Value = Math.Clamp(_vm.Position, 0, Math.Max(0, _vm.Duration));
+        }
+        SyncTimeTexts();
+    }
+
     private void SyncTimeTexts()
     {
+        if (_vm is null) return;
         TimeText.Text = $"{FormatTime(_vm.Position)} / {FormatTime(_vm.Duration)}";
     }
 
@@ -127,19 +156,20 @@ public sealed partial class PlayerControlBar : UserControl
         {
             foreach (var track in _vm.AudioTracks)
             {
-                var item = new MenuFlyoutItem { Text = track.Label, Tag = track.Id };
+                var item = new MenuFlyoutItem { Text = track.Selected ? "✓ " + track.Label : track.Label, Tag = track.Id };
                 item.Click += OnAudioClick;
                 AudioFlyout.Items.Add(item);
             }
         }
 
         SubFlyout.Items.Clear();
-        var off = new MenuFlyoutItem { Text = "关闭字幕", Tag = 0 };
+        var subtitleSelected = _vm.SubtitleTracks.Any(x => x.Selected);
+        var off = new MenuFlyoutItem { Text = subtitleSelected ? "关闭字幕" : "✓ 关闭字幕", Tag = 0 };
         off.Click += OnSubClick;
         SubFlyout.Items.Add(off);
         foreach (var track in _vm.SubtitleTracks)
         {
-            var item = new MenuFlyoutItem { Text = track.Label, Tag = track.Id };
+            var item = new MenuFlyoutItem { Text = track.Selected ? "✓ " + track.Label : track.Label, Tag = track.Id };
             item.Click += OnSubClick;
             SubFlyout.Items.Add(item);
         }
@@ -166,32 +196,29 @@ public sealed partial class PlayerControlBar : UserControl
     private void OnSeekPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         _scrubbing = true;
+        _scrubValue = SeekSlider.Value;
         if (_vm is not null) _vm.IsScrubbing = true;
     }
 
-    private void OnSeekPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
-    {
-        _scrubbing = false;
-        if (_vm is not null)
-        {
-            _vm.IsScrubbing = false;
-            _vm.SeekToCommand.Execute(SeekSlider.Value);
-        }
-    }
+    private void OnSeekPointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => CommitSeek();
 
-    private void OnSeekPointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void OnSeekPointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => CommitSeek();
+
+    private void CommitSeek()
     {
+        if (!_scrubbing) return;
         _scrubbing = false;
         if (_vm is not null)
         {
             _vm.IsScrubbing = false;
-            _vm.SeekToCommand.Execute(SeekSlider.Value);
+            _vm.SeekToCommand.Execute(_scrubValue);
         }
     }
 
     private void OnSeekValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        if (!_scrubbing && _vm is not null) TimeText.Text = $"{FormatTime(e.NewValue)} / {FormatTime(_vm.Duration)}";
+        if (_scrubbing) _scrubValue = e.NewValue;
+        if (_vm is not null) TimeText.Text = $"{FormatTime(e.NewValue)} / {FormatTime(_vm.Duration)}";
     }
 
     private void OnMuteClick(object sender, RoutedEventArgs e) => _vm.IsMuted = !_vm.IsMuted;

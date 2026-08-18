@@ -21,9 +21,20 @@ public sealed partial class LibraryView : Page
     {
         BindViewModel();
         if (!string.IsNullOrEmpty(MainWindow.Instance?.CurrentJellyfinViewId))
-            ShowJellyfin(MainWindow.Instance.CurrentJellyfinViewId, MainWindow.Instance.CurrentJellyfinViewName);
+        {
+            if (_vm.JellyfinRootId != MainWindow.Instance.CurrentJellyfinViewId)
+                ShowJellyfin(MainWindow.Instance.CurrentJellyfinViewId, MainWindow.Instance.CurrentJellyfinViewName);
+            else
+                _ = _vm.LoadCurrentDirectoryAsync();
+        }
         else
-            ShowLibrary(MainWindow.Instance?.CurrentLibraryId ?? 0);
+        {
+            var targetLibId = MainWindow.Instance?.CurrentLibraryId ?? 0;
+            if (_vm.CurrentLibraryId != targetLibId || _vm.IsJellyfin)
+                ShowLibrary(targetLibId);
+            else
+                _ = _vm.LoadCurrentDirectoryAsync();
+        }
     }
 
     /// <summary>Switch the visible library without requiring a new page instance.</summary>
@@ -82,6 +93,8 @@ public sealed partial class LibraryView : Page
         switch (e.PropertyName)
         {
             case nameof(LibraryViewModel.IsEmpty):
+            case nameof(LibraryViewModel.HasError):
+            case nameof(LibraryViewModel.ErrorMessage):
             case nameof(LibraryViewModel.IsGridView):
             case nameof(LibraryViewModel.ShowContinueWatching):
             case nameof(LibraryViewModel.IsSearching):
@@ -110,17 +123,35 @@ public sealed partial class LibraryView : Page
     {
         UpButton.Visibility = _vm.CanGoUp ? Visibility.Visible : Visibility.Collapsed;
         ContinuePanel.Visibility = _vm.ShowContinueWatching ? Visibility.Visible : Visibility.Collapsed;
-        EmptyState.Visibility = _vm.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-        EmptyTitle.Text = _vm.IsSearching ? "没有匹配的视频" : "此目录为空";
-        LibraryScroller.Visibility = _vm.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+
+        if (_vm.HasError)
+        {
+            ErrorState.Visibility = Visibility.Visible;
+            ErrorDetailText.Text = _vm.ErrorMessage;
+            EmptyState.Visibility = Visibility.Collapsed;
+            LibraryScroller.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ErrorState.Visibility = Visibility.Collapsed;
+            EmptyState.Visibility = _vm.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+            EmptyTitle.Text = _vm.IsSearching ? "没有匹配的视频" : "此目录为空";
+            LibraryScroller.Visibility = _vm.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         DirList.Visibility = _vm.SubDirectories.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (AddFolderButton is not null)
             AddFolderButton.Visibility = _vm.IsJellyfin ? Visibility.Collapsed : Visibility.Visible;
         if (RescanButton is not null)
             RescanButton.Visibility = _vm.IsJellyfin ? Visibility.Collapsed : Visibility.Visible;
-        var showFiles = _vm.Items.Count > 0;
+        var showFiles = _vm.Items.Count > 0 && !_vm.HasError;
         PosterList.Visibility = showFiles && _vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
         FlatList.Visibility = showFiles && !_vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnRetryClick(object sender, RoutedEventArgs e)
+    {
+        _ = _vm?.LoadCurrentDirectoryAsync();
     }
 
     private void ApplyViewMode()
