@@ -45,6 +45,13 @@ public static class Program
         Check("whitelist-iso", MediaFilePolicy.IsSupportedFile("a.iso"));
         Check("whitelist-rejects-txt", !MediaFilePolicy.IsSupportedFile("a.txt"));
 
+        // Natural sort tests
+        var listToSort = new List<string> { "ep10.mp4", "ep1.mp4", "ep2.mp4", "ep20.mp4" };
+        listToSort.Sort(NaturalStringComparer.Instance);
+        Check("natural-sort-numbers",
+            listToSort[0] == "ep1.mp4" && listToSort[1] == "ep2.mp4" && listToSort[2] == "ep10.mp4" && listToSort[3] == "ep20.mp4",
+            $"got {string.Join(", ", listToSort)}");
+
         var sampleSwf = @"E:\Code\Qflash\QFlashPlayer-web\1.swf";
         if (File.Exists(sampleSwf))
         {
@@ -55,6 +62,8 @@ public static class Program
 
         await SettingsRoundTripAsync();
         await LibraryAndHistoryAsync();
+        await AdjacentMediaAsync();
+        await FavoriteFoldersTestAsync();
 
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -78,12 +87,12 @@ public static class Program
     {
         var dir = Path.Combine(Path.GetTempPath(), "qplayer-verify-" + Guid.NewGuid().ToString("N"));
         var store = SettingsStore.ForApp(dir);
-        var s = new AppSettings { DecodeMode = "nvdec", CompatibilityMode = false, UpscaleEnabled = true, InterpolationLevel = 1 };
+        var s = new AppSettings { DecodeMode = "nvdec", CompatibilityMode = false, UpscaleEnabled = true, InterpolationLevel = 1, AutoPlayNext = true, ThemeSkin = "vivid_azure" };
         store.Save(s);
         var loaded = store.Load();
         Check("settings-roundtrip",
-            loaded.DecodeMode == "nvdec" && loaded.UpscaleEnabled && loaded.InterpolationLevel == 1,
-            $"got {loaded.DecodeMode}/{loaded.UpscaleEnabled}/{loaded.InterpolationLevel}");
+            loaded.DecodeMode == "nvdec" && loaded.UpscaleEnabled && loaded.InterpolationLevel == 1 && loaded.AutoPlayNext && loaded.ThemeSkin == "vivid_azure",
+            $"got {loaded.DecodeMode}/{loaded.UpscaleEnabled}/{loaded.InterpolationLevel}/{loaded.AutoPlayNext}/{loaded.ThemeSkin}");
         Directory.Delete(dir, true);
         return Task.CompletedTask;
     }
@@ -143,10 +152,141 @@ public static class Program
         items = await library.GetLibraryItemsAsync();
         Check("incremental-add", items.Count == 3, $"got {items.Count}");
 
+        // Test library summaries and continue watching
+        var summaries = await library.GetLibrarySummariesWithContinueWatchingAsync();
+        Check("summary-library-count", summaries.Count == 1);
+        Check("summary-media-count", summaries[0].MediaCount == 3, $"got {summaries[0].MediaCount}");
+        Check("summary-cw-count", summaries[0].ContinueWatching.Count == 1, $"got {summaries[0].ContinueWatching.Count}");
+
         // Folder removal cascades.
         await library.RemoveFolderAsync(folder!.Id);
         items = await library.GetLibraryItemsAsync();
         Check("remove-folder-cascades", items.Count == 0, $"got {items.Count}");
+
+        await library.DisposeAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.Delete(dbPath);
+        Directory.Delete(mediaDir, true);
+    }
+
+    private static async Task AdjacentMediaAsync()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), "qplayer-verify-adj-" + Guid.NewGuid().ToString("N") + ".db");
+        DbInitializer.Initialize(DbInitializer.BuildConnectionString(dbPath));
+
+        Func<QplayerDbContext> factory = () =>
+        {
+            var options = new DbContextOptionsBuilder<QplayerDbContext>()
+                .UseSqlite(DbInitializer.BuildConnectionString(dbPath))
+                .Options;
+            return new QplayerDbContext(options);
+        };
+
+        var mediaDir = Path.Combine(Path.GetTempPath(), "qplayer-verify-adj-media-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(mediaDir);
+        var f1 = Path.Combine(mediaDir, "Episode 1.mp4");
+        var f2 = Path.Combine(mediaDir, "Episode 2.mp4");
+        var f3 = Path.Combine(mediaDir, "Episode 10.mp4");
+        var fOther = Path.Combine(mediaDir, "readme.txt");
+        await File.WriteAllBytesAsync(f1, new byte[64]);
+        await File.WriteAllBytesAsync(f2, new byte[64]);
+        await File.WriteAllBytesAsync(f3, new byte[64]);
+        await File.WriteAllBytesAsync(fOther, new byte[64]);
+
+        var probe = new FakeProbe();
+        var thumbnails = new ThumbnailService(factory, Path.Combine(Path.GetTempPath(), "qplayer-verify-adj-thumbs-" + Guid.NewGuid().ToString("N")));
+        var library = new MediaLibraryService(factory, thumbnails, probe, extractor: null);
+
+        // Test adjacent on non-indexed files directly
+        var nextFrom1 = await library.GetAdjacentByPathAsync(f1, 1);
+        Check("adjacent-next-from-1-is-2", nextFrom1?.FileName == "Episode 2.mp4", $"got {nextFrom1?.FileName}");
+
+        var nextFrom2 = await library.GetAdjacentByPathAsync(f2, 1);
+        Check("adjacent-next-from-2-is-10", nextFrom2?.FileName == "Episode 10.mp4", $"got {nextFrom2?.FileName}");
+
+        var nextFrom10 = await library.GetAdjacentByPathAsync(f3, 1);
+        Check("adjacent-next-from-10-is-null", nextFrom10 is null);
+
+        var prevFrom10 = await library.GetAdjacentByPathAsync(f3, -1);
+        Check("adjacent-prev-from-10-is-2", prevFrom10?.FileName == "Episode 2.mp4", $"got {prevFrom10?.FileName}");
+
+        var prevFrom1 = await library.GetAdjacentByPathAsync(f1, -1);
+        Check("adjacent-prev-from-1-is-null", prevFrom1 is null);
+
+        // Now test when added to library
+        var folder = await library.AddFolderAsync(1, mediaDir, recursive: false);
+        await library.RescanLibraryAsync();
+
+        var items = await library.GetLibraryItemsAsync();
+        var ep1 = items.FirstOrDefault(x => x.FileName == "Episode 1.mp4");
+        Check("adjacent-indexed-ep1-found", ep1 is not null);
+
+        if (ep1 is not null)
+        {
+            var adjNext = await library.GetAdjacentAsync(ep1.MediaId, 1);
+            Check("adjacent-indexed-next-is-2", adjNext?.FileName == "Episode 2.mp4", $"got {adjNext?.FileName}");
+        }
+
+        await library.DisposeAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.Delete(dbPath);
+        Directory.Delete(mediaDir, true);
+    }
+
+    private static async Task FavoriteFoldersTestAsync()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), "qplayer-verify-fav-" + Guid.NewGuid().ToString("N") + ".db");
+        var conn = DbInitializer.BuildConnectionString(dbPath);
+        DbInitializer.Initialize(conn);
+
+        Func<QplayerDbContext> factory = () =>
+        {
+            var opt = new DbContextOptionsBuilder<QplayerDbContext>().UseSqlite(conn).Options;
+            return new QplayerDbContext(opt);
+        };
+
+        var mediaDir = Path.Combine(Path.GetTempPath(), "qplayer-verify-fav-media-" + Guid.NewGuid().ToString("N"));
+        var subDir1 = Path.Combine(mediaDir, "Season 1");
+        var subDir2 = Path.Combine(mediaDir, "Movies");
+        Directory.CreateDirectory(subDir1);
+        Directory.CreateDirectory(subDir2);
+        await File.WriteAllBytesAsync(Path.Combine(subDir1, "s01e01.mp4"), new byte[64]);
+        await File.WriteAllBytesAsync(Path.Combine(subDir1, "s01e02.mp4"), new byte[64]);
+        await File.WriteAllBytesAsync(Path.Combine(subDir2, "movie.mp4"), new byte[64]);
+
+        var probe = new FakeProbe();
+        var thumbnails = new ThumbnailService(factory, Path.Combine(Path.GetTempPath(), "qplayer-verify-fav-thumbs-" + Guid.NewGuid().ToString("N")));
+        var library = new MediaLibraryService(factory, thumbnails, probe, extractor: null);
+
+        var folder = await library.AddFolderAsync(1, mediaDir, recursive: true);
+        await library.RescanLibraryAsync();
+
+        // 1. Initially not favorited
+        Check("fav-initial-false", !await library.IsFavoriteFolderAsync(1, subDir1));
+
+        // 2. Toggle favorite ON
+        var nowFav = await library.ToggleFavoriteFolderAsync(1, subDir1, "第一季");
+        Check("fav-toggle-on", nowFav);
+        Check("fav-is-fav-true", await library.IsFavoriteFolderAsync(1, subDir1));
+
+        // 3. GetFavoritePaths contains path
+        var paths = await library.GetFavoritePathsAsync(1);
+        Check("fav-paths-contains", paths.Contains(subDir1));
+
+        // 4. Summaries
+        var summaries = await library.GetFavoriteFolderSummariesAsync();
+        Check("fav-summaries-count-1", summaries.Count == 1);
+        var s1 = summaries.FirstOrDefault(x => x.Path.Equals(subDir1, StringComparison.OrdinalIgnoreCase));
+        Check("fav-summary-name", s1?.Name == "第一季", $"got {s1?.Name}");
+        Check("fav-summary-media-count", s1?.MediaCount == 2, $"got {s1?.MediaCount}");
+
+        // 5. Toggle favorite OFF
+        var nowNotFav = await library.ToggleFavoriteFolderAsync(1, subDir1);
+        Check("fav-toggle-off", !nowNotFav);
+        Check("fav-is-fav-false", !await library.IsFavoriteFolderAsync(1, subDir1));
+
+        var pathsEmpty = await library.GetFavoritePathsAsync(1);
+        Check("fav-paths-empty", pathsEmpty.Count == 0);
 
         await library.DisposeAsync();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

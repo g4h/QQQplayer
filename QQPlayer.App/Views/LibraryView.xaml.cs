@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using QQPlayer.App.ViewModels;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -26,10 +27,10 @@ public sealed partial class LibraryView : Page
     }
 
     /// <summary>Switch the visible library without requiring a new page instance.</summary>
-    public void ShowLibrary(int libraryId)
+    public void ShowLibrary(int libraryId, string initialDirectory = "")
     {
         BindViewModel();
-        _vm.ResetForLibrary(libraryId);
+        _vm.ResetForLibrary(libraryId, initialDirectory);
         SearchBox.Text = _vm.SearchText;
         _ = _vm.LoadCurrentDirectoryAsync();
         RefreshChrome();
@@ -178,23 +179,74 @@ public sealed partial class LibraryView : Page
             flyout.Items.Clear();
             return;
         }
+
+        var isFav = _vm.IsDirectoryFavorited(path ?? string.Empty);
         var hidden = _vm.SubDirectories.FirstOrDefault(d => d.FullPath == path)?.IsHidden == true;
         flyout.Items.Clear();
+
+        if (isFav)
+        {
+            var unfav = new MenuFlyoutItem
+            {
+                Text = "取消收藏",
+                Tag = path,
+                Icon = new FontIcon { Glyph = "\uE735", FontFamily = new FontFamily("Segoe Fluent Icons"), Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 245, 158, 11)) }
+            };
+            unfav.Click += OnToggleFavoriteFolderClick;
+            flyout.Items.Add(unfav);
+        }
+        else
+        {
+            var fav = new MenuFlyoutItem
+            {
+                Text = "加入收藏",
+                Tag = path,
+                Icon = new FontIcon { Glyph = "\uE734", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
+            fav.Click += OnToggleFavoriteFolderClick;
+            flyout.Items.Add(fav);
+        }
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
         if (hidden)
         {
-            var unhide = new MenuFlyoutItem { Text = "取消隐藏", Tag = path };
+            var unhide = new MenuFlyoutItem
+            {
+                Text = "取消隐藏",
+                Tag = path,
+                Icon = new FontIcon { Glyph = "\uED1A", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
             unhide.Click += OnUnhideFolderClick;
             flyout.Items.Add(unhide);
         }
         else
         {
-            var hide = new MenuFlyoutItem { Text = "隐藏", Tag = path };
+            var hide = new MenuFlyoutItem
+            {
+                Text = "隐藏",
+                Tag = path,
+                Icon = new FontIcon { Glyph = "\uED1A", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
             hide.Click += OnHideFolderClick;
             flyout.Items.Add(hide);
         }
-        var del = new MenuFlyoutItem { Text = "删除", Tag = path };
+        var del = new MenuFlyoutItem
+        {
+            Text = "删除",
+            Tag = path,
+            Icon = new FontIcon { Glyph = "\uE74D", FontFamily = new FontFamily("Segoe Fluent Icons") }
+        };
         del.Click += OnDeleteFolderClick;
         flyout.Items.Add(del);
+    }
+
+    private async void OnToggleFavoriteFolderClick(object sender, RoutedEventArgs e)
+    {
+        var path = FolderPathFrom(sender);
+        if (path is null) return;
+        var name = _vm.SubDirectories.FirstOrDefault(d => d.FullPath == path)?.Name ?? string.Empty;
+        await _vm.ToggleFavoriteDirectoryAsync(path, name);
     }
 
     private async void OnHideFolderClick(object sender, RoutedEventArgs e)

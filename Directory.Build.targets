@@ -1,0 +1,159 @@
+<Project>
+  <UsingTask TaskName="AutoIncrementVersionTask"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <VersionFilePath ParameterType="System.String" Required="true" />
+      <SessionLockPath ParameterType="System.String" Required="true" />
+      <NewVersion ParameterType="System.String" Output="true" />
+      <NewAssemblyVersion ParameterType="System.String" Output="true" />
+      <NewFileVersion ParameterType="System.String" Output="true" />
+      <NewInformationalVersion ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Threading" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs">
+<![CDATA[
+        Mutex mutex = null;
+        bool mutexAcquired = false;
+        try
+        {
+            mutex = new Mutex(false, "QQPlayer_Version_Build_Mutex_" + VersionFilePath.GetHashCode());
+            try { mutexAcquired = mutex.WaitOne(5000); } catch { }
+
+            if (!File.Exists(VersionFilePath))
+            {
+                var initialXml = "<Project>\r\n  <PropertyGroup>\r\n    <Version>2.0.0</Version>\r\n    <AssemblyVersion>2.0.0.0</AssemblyVersion>\r\n    <FileVersion>2.0.0.0</FileVersion>\r\n    <InformationalVersion>2.0.0</InformationalVersion>\r\n  </PropertyGroup>\r\n</Project>";
+                File.WriteAllText(VersionFilePath, initialXml);
+            }
+
+            var lockDir = Path.GetDirectoryName(SessionLockPath);
+            if (!string.IsNullOrEmpty(lockDir) && !Directory.Exists(lockDir))
+            {
+                Directory.CreateDirectory(lockDir);
+            }
+
+            bool isSameSession = false;
+            if (File.Exists(SessionLockPath))
+            {
+                var lastLockTime = File.GetLastWriteTimeUtc(SessionLockPath);
+                if ((DateTime.UtcNow - lastLockTime).TotalSeconds < 5.0)
+                {
+                    isSameSession = true;
+                }
+            }
+
+            string content = "";
+            for (int retry = 0; retry < 5; retry++)
+            {
+                try
+                {
+                    using (var fs = new FileStream(VersionFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var sr = new StreamReader(fs))
+                    {
+                        content = sr.ReadToEnd();
+                    }
+                    break;
+                }
+                catch
+                {
+                    Thread.Sleep(50);
+                }
+            }
+
+            var versionMatch = Regex.Match(content, @"<Version>(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?<suffix>[^<]*)</Version>");
+
+            if (!versionMatch.Success)
+            {
+                NewVersion = "2.0.0";
+                NewAssemblyVersion = "2.0.0.0";
+                NewFileVersion = "2.0.0.0";
+                NewInformationalVersion = "2.0.0";
+                return true;
+            }
+
+            int major = int.Parse(versionMatch.Groups["major"].Value);
+            int minor = int.Parse(versionMatch.Groups["minor"].Value);
+            int patch = int.Parse(versionMatch.Groups["patch"].Value);
+            string suffix = versionMatch.Groups["suffix"].Value;
+
+            if (isSameSession)
+            {
+                NewVersion = string.Format("{0}.{1}.{2}{3}", major, minor, patch, suffix);
+                NewAssemblyVersion = string.Format("{0}.{1}.{2}.0", major, minor, patch);
+                NewFileVersion = string.Format("{0}.{1}.{2}.0", major, minor, patch);
+                NewInformationalVersion = NewVersion;
+                return true;
+            }
+
+            int nextPatch = patch + 1;
+            string oldVersionStr = string.Format("{0}.{1}.{2}{3}", major, minor, patch, suffix);
+            string newVersionStr = string.Format("{0}.{1}.{2}{3}", major, minor, nextPatch, suffix);
+            string newAssemblyVer = string.Format("{0}.{1}.{2}.0", major, minor, nextPatch);
+            string newFileVer = string.Format("{0}.{1}.{2}.0", major, minor, nextPatch);
+
+            content = Regex.Replace(content, @"<Version>.*?</Version>", string.Format("<Version>{0}</Version>", newVersionStr));
+            content = Regex.Replace(content, @"<AssemblyVersion>.*?</AssemblyVersion>", string.Format("<AssemblyVersion>{0}</AssemblyVersion>", newAssemblyVer));
+            content = Regex.Replace(content, @"<FileVersion>.*?</FileVersion>", string.Format("<FileVersion>{0}</FileVersion>", newFileVer));
+            content = Regex.Replace(content, @"<InformationalVersion>.*?</InformationalVersion>", string.Format("<InformationalVersion>{0}</InformationalVersion>", newVersionStr));
+
+            for (int retry = 0; retry < 5; retry++)
+            {
+                try
+                {
+                    using (var fs = new FileStream(VersionFilePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                    using (var sw = new StreamWriter(fs))
+                    {
+                        sw.Write(content);
+                    }
+                    break;
+                }
+                catch
+                {
+                    Thread.Sleep(50);
+                }
+            }
+
+            File.WriteAllText(SessionLockPath, DateTime.UtcNow.ToString("o"));
+
+            NewVersion = newVersionStr;
+            NewAssemblyVersion = newAssemblyVer;
+            NewFileVersion = newFileVer;
+            NewInformationalVersion = newVersionStr;
+
+            Log.LogMessage(Microsoft.Build.Framework.MessageImportance.High, string.Format("[AutoVersion] Version incremented: {0} -> {1}", oldVersionStr, newVersionStr));
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning("AutoIncrementVersion error: " + ex.Message);
+        }
+        finally
+        {
+            if (mutexAcquired)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+            if (mutex != null)
+            {
+                try { mutex.Dispose(); } catch { }
+            }
+        }
+]]>
+      </Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="AutoIncrementVersion" BeforeTargets="BeforeBuild;BeforeCompile;GenerateAssemblyInfo">
+    <AutoIncrementVersionTask
+        VersionFilePath="$(MSBuildThisFileDirectory)version.props"
+        SessionLockPath="$(MSBuildThisFileDirectory)obj\build_session.lock">
+      <Output TaskParameter="NewVersion" PropertyName="Version" />
+      <Output TaskParameter="NewAssemblyVersion" PropertyName="AssemblyVersion" />
+      <Output TaskParameter="NewFileVersion" PropertyName="FileVersion" />
+      <Output TaskParameter="NewInformationalVersion" PropertyName="InformationalVersion" />
+    </AutoIncrementVersionTask>
+  </Target>
+</Project>

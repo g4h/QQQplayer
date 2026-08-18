@@ -16,6 +16,7 @@ public static class DbInitializer
         using var db = new QplayerDbContext(options);
         db.Database.Migrate();
         EnsureHiddenFolderTable(db);
+        EnsureFavoriteFolderTable(db);
 
         // Ensure a writable WAL file exists next to the db (SQLite PRAGMA).
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
@@ -55,6 +56,23 @@ public static class DbInitializer
         db.Database.ExecuteSqlRaw("""
             CREATE UNIQUE INDEX IF NOT EXISTS IX_HiddenFolder_LibraryId_Path
             ON HiddenFolder (LibraryId, Path);
+            """);
+    }
+
+    private static void EnsureFavoriteFolderTable(QplayerDbContext db)
+    {
+        db.Database.ExecuteSqlRaw("""
+            CREATE TABLE IF NOT EXISTS FavoriteFolder (
+                Id INTEGER NOT NULL CONSTRAINT PK_FavoriteFolder PRIMARY KEY AUTOINCREMENT,
+                LibraryId INTEGER NOT NULL,
+                Path TEXT NOT NULL,
+                Name TEXT NOT NULL,
+                FavoritedAt TEXT NOT NULL
+            );
+            """);
+        db.Database.ExecuteSqlRaw("""
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_FavoriteFolder_LibraryId_Path
+            ON FavoriteFolder (LibraryId, Path);
             """);
     }
 

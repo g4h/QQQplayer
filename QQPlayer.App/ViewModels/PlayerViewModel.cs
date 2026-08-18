@@ -19,6 +19,8 @@ public partial class PlayerViewModel : ObservableObject
     private CancellationTokenSource? _volCts;
     private DateTime _lastPositionUpdate;
 
+    private QQPlayer.Data.Entities.MediaFile? _currentPlayingMedia;
+
     [ObservableProperty]
     private string? currentTitle;
 
@@ -138,6 +140,7 @@ public partial class PlayerViewModel : ObservableObject
         _manager.PauseChanged += paused => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) IsPlaying = !paused; });
         _manager.MediaLoaded += (media, start) =>
         {
+            _currentPlayingMedia = media;
             _dispatcher.TryEnqueue(() =>
             {
                 IsFlashActive = false;
@@ -145,18 +148,23 @@ public partial class PlayerViewModel : ObservableObject
                 HasMedia = true;
                 IsPlaying = true;
             });
-            _ = RefreshAdjacentAsync(media.Id);
+            _ = RefreshAdjacentAsync(media);
         };
-        _manager.PlaybackEnded += (_, reason) => _dispatcher.TryEnqueue(() =>
+        _manager.PlaybackEnded += (endedMedia, reason) => _dispatcher.TryEnqueue(() =>
         {
             if (IsFlashActive) return;
             IsPlaying = false;
             if (reason == PlaybackEndedReason.Stopped)
             {
+                _currentPlayingMedia = null;
                 HasMedia = false;
                 CurrentTitle = null;
                 CanPlayPrevious = false;
                 CanPlayNext = false;
+            }
+            else if (reason == PlaybackEndedReason.Completed)
+            {
+                _ = AutoPlayNextAsync(endedMedia);
             }
         });
         _manager.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) IsPlaying = false; });
@@ -175,6 +183,7 @@ public partial class PlayerViewModel : ObservableObject
         _flashEngine.PauseChanged += paused => _dispatcher.TryEnqueue(() => { if (IsFlashActive) IsPlaying = !paused; });
         _flashEngine.MediaLoaded += (media, start) =>
         {
+            _currentPlayingMedia = media;
             _dispatcher.TryEnqueue(() =>
             {
                 IsFlashActive = true;
@@ -182,7 +191,7 @@ public partial class PlayerViewModel : ObservableObject
                 HasMedia = true;
                 IsPlaying = true;
             });
-            _ = RefreshAdjacentAsync(media.Id);
+            _ = RefreshAdjacentAsync(media);
         };
         _flashEngine.PlaybackEnded += (endedMedia, reason) => _dispatcher.TryEnqueue(() =>
         {
@@ -194,14 +203,32 @@ public partial class PlayerViewModel : ObservableObject
             IsPlaying = false;
             if (reason == PlaybackEndedReason.Stopped)
             {
+                _currentPlayingMedia = null;
                 IsFlashActive = false;
                 HasMedia = false;
                 CurrentTitle = null;
                 CanPlayPrevious = false;
                 CanPlayNext = false;
             }
+            else if (reason == PlaybackEndedReason.Completed)
+            {
+                _ = AutoPlayNextAsync(endedMedia);
+            }
         });
         _flashEngine.ErrorOccurred += _ => _dispatcher.TryEnqueue(() => { if (IsFlashActive) IsPlaying = false; });
+    }
+
+    private async Task AutoPlayNextAsync(QQPlayer.Data.Entities.MediaFile endedMedia)
+    {
+        if (endedMedia is null || string.IsNullOrWhiteSpace(endedMedia.Path)) return;
+        var settings = _settingsStore.Load();
+        if (!settings.AutoPlayNext) return;
+
+        var next = await _library.GetAdjacentMediaAsync(endedMedia, 1);
+        if (next is null) return;
+
+        var resume = next.Id > 0 ? await _manager.GetResumePointAsync(next) : null;
+        PlayMediaRequested?.Invoke(next, resume ?? 0);
     }
 
     [RelayCommand]
@@ -238,20 +265,22 @@ public partial class PlayerViewModel : ObservableObject
     [RelayCommand]
     private async Task PlayPreviousAsync()
     {
-        if (_manager.CurrentMedia is not { Id: > 0 } media) return;
-        var prev = await _library.GetAdjacentAsync(media.Id, -1);
+        var current = _currentPlayingMedia ?? (IsFlashActive ? _flashEngine.CurrentMedia : _manager.CurrentMedia);
+        if (current is null) return;
+        var prev = await _library.GetAdjacentMediaAsync(current, -1);
         if (prev is null) return;
-        var resume = await _manager.GetResumePointAsync(prev);
+        var resume = prev.Id > 0 ? await _manager.GetResumePointAsync(prev) : null;
         PlayMediaRequested?.Invoke(prev, resume ?? 0);
     }
 
     [RelayCommand]
     private async Task PlayNextAsync()
     {
-        if (_manager.CurrentMedia is not { Id: > 0 } media) return;
-        var next = await _library.GetAdjacentAsync(media.Id, 1);
+        var current = _currentPlayingMedia ?? (IsFlashActive ? _flashEngine.CurrentMedia : _manager.CurrentMedia);
+        if (current is null) return;
+        var next = await _library.GetAdjacentMediaAsync(current, 1);
         if (next is null) return;
-        var resume = await _manager.GetResumePointAsync(next);
+        var resume = next.Id > 0 ? await _manager.GetResumePointAsync(next) : null;
         PlayMediaRequested?.Invoke(next, resume ?? 0);
     }
 
@@ -377,16 +406,19 @@ public partial class PlayerViewModel : ObservableObject
         TracksChanged?.Invoke();
     }
 
-    private async Task RefreshAdjacentAsync(int mediaId)
+    private async Task RefreshAdjacentAsync(QQPlayer.Data.Entities.MediaFile? media)
     {
-        if (mediaId == 0)
+        if (media is null || string.IsNullOrWhiteSpace(media.Path))
         {
-            CanPlayPrevious = false;
-            CanPlayNext = false;
+            _dispatcher.TryEnqueue(() =>
+            {
+                CanPlayPrevious = false;
+                CanPlayNext = false;
+            });
             return;
         }
-        var prev = await _library.GetAdjacentAsync(mediaId, -1);
-        var next = await _library.GetAdjacentAsync(mediaId, 1);
+        var prev = await _library.GetAdjacentMediaAsync(media, -1);
+        var next = await _library.GetAdjacentMediaAsync(media, 1);
         _dispatcher.TryEnqueue(() =>
         {
             CanPlayPrevious = prev is not null;

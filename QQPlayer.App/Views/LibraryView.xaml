@@ -28,8 +28,8 @@
                 
                 <!-- Stats Summary Badge -->
                 <Border
-                    Background="#1A6366F1"
-                    BorderBrush="#336366F1"
+                    Background="{StaticResource AccentSubtleBrush}"
+                    BorderBrush="{StaticResource AccentSubtleBorderBrush}"
                     BorderThickness="1"
                     CornerRadius="12"
                     Padding="10,4"
@@ -135,19 +135,19 @@
                 SelectionMode="None"
                 IsItemClickEnabled="True"
                 ItemClick="OnItemClick"
-                Height="195"
+                Height="168"
                 ScrollViewer.HorizontalScrollMode="Enabled"
                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
                 ScrollViewer.VerticalScrollMode="Disabled"
                 ScrollViewer.VerticalScrollBarVisibility="Disabled">
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsWrapGrid Orientation="Vertical" MaximumRowsOrColumns="1" ItemWidth="260" ItemHeight="190" />
+                        <ItemsWrapGrid Orientation="Vertical" MaximumRowsOrColumns="1" ItemWidth="226" ItemHeight="164" />
                     </ItemsPanelTemplate>
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="vm:LibraryItemViewModel">
-                        <controls:PosterCard Item="{x:Bind}" Width="250" Height="185" />
+                        <controls:PosterCard Item="{x:Bind}" Width="214" Height="158" />
                     </DataTemplate>
                 </GridView.ItemTemplate>
             </GridView>
@@ -166,8 +166,8 @@
                 <ItemsRepeater x:Name="DirList">
                     <ItemsRepeater.Layout>
                         <UniformGridLayout
-                            MinItemWidth="220"
-                            MinItemHeight="86"
+                            MinItemWidth="240"
+                            MinItemHeight="90"
                             MinColumnSpacing="14"
                             MinRowSpacing="14"
                             ItemsStretch="Fill"
@@ -178,9 +178,9 @@
                             <Button
                                 Click="OnDirectoryButtonClick"
                                 Tag="{x:Bind FullPath}"
-                                MinWidth="220"
-                                MaxWidth="280"
-                                Height="86"
+                                MinWidth="240"
+                                MaxWidth="360"
+                                MinHeight="90"
                                 Padding="14,10"
                                 Background="{StaticResource CardBackgroundBrush}"
                                 BorderBrush="{StaticResource CardBorderBrush}"
@@ -209,16 +209,24 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="54" Height="54" Background="#26F59E0B" BorderBrush="#33F59E0B" BorderThickness="1" CornerRadius="12" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="28" Foreground="#FFFBBF24" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Border Width="50" Height="50" Background="{StaticResource AccentSubtleBrush}" BorderBrush="{StaticResource AccentSubtleBorderBrush}" BorderThickness="1" CornerRadius="12" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="26" Foreground="{StaticResource AccentLightBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                                        <TextBlock Text="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="{x:Bind Name}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}" />
                                         <Border Background="#14FFFFFF" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
                                             <TextBlock Text="{x:Bind CountText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
                                         </Border>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon
+                                            Glyph="&#xE735;"
+                                            FontFamily="Segoe Fluent Icons"
+                                            FontSize="14"
+                                            Foreground="#FFF59E0B"
+                                            VerticalAlignment="Center"
+                                            Visibility="{x:Bind FavoriteVisibility}"
+                                            ToolTipService.ToolTip="已加入收藏夹" />
                                         <FontIcon
                                             Glyph="&#xE73E;"
                                             FontFamily="Segoe Fluent Icons"
@@ -243,10 +251,10 @@
                 <ItemsRepeater x:Name="PosterList">
                     <ItemsRepeater.Layout>
                         <UniformGridLayout
-                            MinItemWidth="250"
-                            MinItemHeight="185"
-                            MinColumnSpacing="16"
-                            MinRowSpacing="16"
+                            MinItemWidth="214"
+                            MinItemHeight="158"
+                            MinColumnSpacing="14"
+                            MinRowSpacing="14"
                             ItemsStretch="None"
                             ItemsJustification="Start" />
                     </ItemsRepeater.Layout>

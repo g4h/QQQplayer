@@ -31,6 +31,12 @@ public sealed class AppSettings
     /// <summary>Skip forward step in seconds (default: 10s).</summary>
     public int SkipForwardSeconds { get; set; } = 10;
 
+    /// <summary>When true, automatically play the next video in the same directory upon reaching the end.</summary>
+    public bool AutoPlayNext { get; set; } = true;
+
+    /// <summary>Selected UI color theme skin (light_pure | light_warm | light_sky | vivid_cyber | vivid_azure | vivid_sunset).</summary>
+    public string ThemeSkin { get; set; } = "light_pure";
+
     public string JellyfinServerUrl { get; set; } = string.Empty;
     public string JellyfinUserName { get; set; } = string.Empty;
     public string JellyfinAccessToken { get; set; } = string.Empty;

@@ -14,6 +14,7 @@ public class QplayerDbContext : DbContext
     public DbSet<LibraryFolder> LibraryFolders => Set<LibraryFolder>();
     public DbSet<MediaFolder> MediaFolders => Set<MediaFolder>();
     public DbSet<HiddenFolder> HiddenFolders => Set<HiddenFolder>();
+    public DbSet<FavoriteFolder> FavoriteFolders => Set<FavoriteFolder>();
     public DbSet<PlaybackHistory> PlaybackHistories => Set<PlaybackHistory>();
     public DbSet<Thumbnail> Thumbnails => Set<Thumbnail>();
     public DbSet<Metadata> Metadatas => Set<Metadata>();
@@ -69,6 +70,13 @@ public class QplayerDbContext : DbContext
         modelBuilder.Entity<HiddenFolder>(e =>
         {
             e.ToTable("HiddenFolder");
+            e.HasIndex(x => new { x.LibraryId, x.Path }).IsUnique();
+            e.Property(x => x.Path).IsRequired();
+        });
+
+        modelBuilder.Entity<FavoriteFolder>(e =>
+        {
+            e.ToTable("FavoriteFolder");
             e.HasIndex(x => new { x.LibraryId, x.Path }).IsUnique();
             e.Property(x => x.Path).IsRequired();
         });

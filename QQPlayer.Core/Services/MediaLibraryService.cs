@@ -50,6 +50,41 @@ public sealed class MediaLibraryService : IAsyncDisposable
         return await db.Libraries.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
     }
 
+    /// <summary>Returns summary metrics and continue-watching rows grouped for each library.</summary>
+    public async Task<List<LibrarySummary>> GetLibrarySummariesWithContinueWatchingAsync(int continueWatchingTake = 12, CancellationToken ct = default)
+    {
+        await using var db = _dbFactory();
+        var libraries = await db.Libraries.AsNoTracking().Include(l => l.Folders).OrderBy(l => l.Id).ToListAsync(ct);
+        var result = new List<LibrarySummary>();
+
+        foreach (var lib in libraries)
+        {
+            var mediaCount = await db.MediaFiles.CountAsync(m => m.LibraryId == lib.Id, ct);
+            var folderCount = lib.Folders?.Count ?? 0;
+            var totalDuration = await db.MediaFiles
+                .Where(m => m.LibraryId == lib.Id && m.Duration != null)
+                .SumAsync(m => m.Duration!.Value, ct);
+
+            var cwRows = await db.MediaFiles.AsNoTracking()
+                .Include(x => x.History)
+                .Include(x => x.Thumbnail)
+                .Where(x => x.LibraryId == lib.Id && x.History != null && !x.History.Completed)
+                .OrderByDescending(x => x.History!.LastPlayedAt)
+                .Take(continueWatchingTake * 2)
+                .ToListAsync(ct);
+
+            var cwItems = cwRows
+                .Where(m => ResumePolicy.GetResumePoint(m.History!.Position, m.History.Duration, m.History.Completed) is not null)
+                .Take(continueWatchingTake)
+                .Select(ToItem)
+                .ToList();
+
+            result.Add(new LibrarySummary(lib.Id, lib.Name, mediaCount, folderCount, totalDuration, cwItems));
+        }
+
+        return result;
+    }
+
     public async Task<Library?> AddLibraryAsync(string name, CancellationToken ct = default)
     {
         var trimmed = name.Trim();
@@ -257,6 +292,150 @@ public sealed class MediaLibraryService : IAsyncDisposable
         return false;
     }
 
+    // ---------- Favorite folders (收藏夹) ----------
+
+    public async Task<List<FavoriteFolder>> GetFavoriteFoldersAsync(int libraryId = 0, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = _dbFactory();
+            var query = db.FavoriteFolders.AsNoTracking().AsQueryable();
+            if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
+            return await query.OrderByDescending(x => x.FavoritedAt).ToListAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to read favorite folders");
+            return new List<FavoriteFolder>();
+        }
+    }
+
+    public async Task<HashSet<string>> GetFavoritePathsAsync(int libraryId = 0, CancellationToken ct = default)
+    {
+        var rows = await GetFavoriteFoldersAsync(libraryId, ct);
+        return rows.Select(x => x.Path)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<bool> IsFavoriteFolderAsync(int libraryId, string path, CancellationToken ct = default)
+    {
+        var full = NormalizeDirectory(path);
+        if (string.IsNullOrEmpty(full)) return false;
+        try
+        {
+            await using var db = _dbFactory();
+            var query = db.FavoriteFolders.AsNoTracking().AsQueryable();
+            if (libraryId != 0) query = query.Where(x => x.LibraryId == libraryId);
+            return await query.AnyAsync(x => x.Path == full, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to check favorite status for {Path}", path);
+            return false;
+        }
+    }
+
+    public async Task<bool> ToggleFavoriteFolderAsync(int libraryId, string path, string name = "", CancellationToken ct = default)
+    {
+        var full = NormalizeDirectory(path);
+        if (string.IsNullOrEmpty(full)) return false;
+        await using var db = _dbFactory();
+
+        var existing = await db.FavoriteFolders.FirstOrDefaultAsync(
+            x => (libraryId == 0 || x.LibraryId == libraryId) && x.Path == full, ct);
+
+        if (existing is not null)
+        {
+            db.FavoriteFolders.Remove(existing);
+            await db.SaveChangesAsync(ct);
+            NotifyLibraryChanged();
+            return false; // Removed
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                name = System.IO.Path.GetFileName(full.TrimEnd('\\', '/'));
+
+            db.FavoriteFolders.Add(new FavoriteFolder
+            {
+                LibraryId = libraryId,
+                Path = full,
+                Name = string.IsNullOrWhiteSpace(name) ? full : name,
+                FavoritedAt = DateTime.Now
+            });
+            await db.SaveChangesAsync(ct);
+            NotifyLibraryChanged();
+            return true; // Added
+        }
+    }
+
+    public async Task<List<FavoriteFolderSummary>> GetFavoriteFolderSummariesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var db = _dbFactory();
+            var favorites = await db.FavoriteFolders.AsNoTracking().OrderByDescending(x => x.FavoritedAt).ToListAsync(ct);
+            if (favorites.Count == 0) return new List<FavoriteFolderSummary>();
+
+            var libraries = await db.Libraries.AsNoTracking().ToDictionaryAsync(l => l.Id, l => l.Name, ct);
+            var results = new List<FavoriteFolderSummary>();
+
+            foreach (var fav in favorites)
+            {
+                var libName = libraries.TryGetValue(fav.LibraryId, out var ln) ? ln : "本地媒体库";
+                var prefix = fav.Path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+                var count = await db.MediaFiles.CountAsync(m => m.Path.StartsWith(prefix) || m.Directory == fav.Path, ct);
+
+                results.Add(new FavoriteFolderSummary(
+                    fav.Id,
+                    fav.LibraryId,
+                    libName,
+                    fav.Path,
+                    string.IsNullOrWhiteSpace(fav.Name) ? System.IO.Path.GetFileName(fav.Path.TrimEnd('\\', '/')) : fav.Name,
+                    count,
+                    fav.FavoritedAt));
+            }
+
+            return results;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to load favorite folder summaries");
+            return new List<FavoriteFolderSummary>();
+        }
+    }
+
+    public async Task<List<FavoriteFolderDetail>> GetFavoriteFolderDetailsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var summaries = await GetFavoriteFolderSummariesAsync(ct);
+            var results = new List<FavoriteFolderDetail>();
+
+            foreach (var fav in summaries)
+            {
+                var items = await GetLibraryItemsInDirectoryAsync(fav.Path, fav.LibraryId, ct);
+                results.Add(new FavoriteFolderDetail(
+                    fav.Id,
+                    fav.LibraryId,
+                    fav.LibraryName,
+                    fav.Path,
+                    fav.Name,
+                    fav.MediaCount,
+                    fav.FavoritedAt,
+                    items));
+            }
+
+            return results;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to load favorite folder details");
+            return new List<FavoriteFolderDetail>();
+        }
+    }
+
     // ---------- Queries ----------
 
     /// <summary>All library rows merged with history progress and thumbnail paths.</summary>
@@ -352,21 +531,88 @@ public sealed class MediaLibraryService : IAsyncDisposable
         return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Path.ToLower() == lower, ct);
     }
 
-    /// <summary>Previous/next file in the same directory, ordered by file name.</summary>
+    /// <summary>Previous/next file in the same directory, ordered naturally by file name.</summary>
     public async Task<MediaFile?> GetAdjacentAsync(int mediaId, int delta, CancellationToken ct = default)
     {
+        if (mediaId <= 0) return null;
+        var current = await GetMediaAsync(mediaId, ct);
+        if (current is not null)
+        {
+            var adjacent = await GetAdjacentMediaAsync(current, delta, ct);
+            if (adjacent is not null) return adjacent;
+        }
+
+        // Fallback to database query if disk enumeration didn't find adjacent
         await using var db = _dbFactory();
-        var current = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == mediaId, ct);
-        if (current is null) return null;
+        var dbCurrent = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == mediaId, ct);
+        if (dbCurrent is null) return null;
 
         var siblings = await db.MediaFiles.AsNoTracking()
-            .Where(x => x.LibraryId == current.LibraryId && x.Directory == current.Directory)
-            .OrderBy(x => x.FileName)
+            .Where(x => x.LibraryId == dbCurrent.LibraryId && x.Directory == dbCurrent.Directory)
             .ToListAsync(ct);
+        siblings.Sort((a, b) => NaturalStringComparer.Instance.Compare(a.FileName, b.FileName));
+
         var idx = siblings.FindIndex(x => x.Id == mediaId);
         var next = idx + delta;
         if (idx < 0 || next < 0 || next >= siblings.Count) return null;
         return siblings[next];
+    }
+
+    /// <summary>Previous/next file in the same directory, ordered naturally by file name.</summary>
+    public async Task<MediaFile?> GetAdjacentMediaAsync(MediaFile currentMedia, int delta, CancellationToken ct = default)
+    {
+        if (currentMedia is null || string.IsNullOrWhiteSpace(currentMedia.Path)) return null;
+        return await GetAdjacentByPathAsync(currentMedia.Path, delta, ct);
+    }
+
+    /// <summary>Previous/next supported media file in the same physical directory, ordered naturally by file name.</summary>
+    public async Task<MediaFile?> GetAdjacentByPathAsync(string currentFilePath, int delta, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(currentFilePath)) return null;
+
+        try
+        {
+            var fullPath = Path.GetFullPath(currentFilePath);
+            var directory = Path.GetDirectoryName(fullPath);
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            {
+                return null;
+            }
+
+            var files = Directory.EnumerateFiles(directory)
+                .Where(MediaFilePolicy.IsSupportedFile)
+                .OrderBy(f => Path.GetFileName(f), NaturalStringComparer.Instance)
+                .ToList();
+
+            if (files.Count <= 1) return null;
+
+            var idx = files.FindIndex(f => string.Equals(f, fullPath, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+            {
+                var fileName = Path.GetFileName(fullPath);
+                idx = files.FindIndex(f => string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var targetIdx = idx + delta;
+            if (idx < 0 || targetIdx < 0 || targetIdx >= files.Count) return null;
+
+            var targetPath = files[targetIdx];
+            var media = await GetMediaByPathAsync(targetPath, ct);
+            if (media is not null) return media;
+
+            return new MediaFile
+            {
+                Id = 0,
+                Path = targetPath,
+                FileName = Path.GetFileName(targetPath),
+                Ext = Path.GetExtension(targetPath)
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to resolve adjacent media for {Path}", currentFilePath);
+            return null;
+        }
     }
 
     private static LibraryItem ToItem(MediaFile m)

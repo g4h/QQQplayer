@@ -19,11 +19,13 @@
   window.RufflePlayer.config = {
     autoplay: "on",
     letterbox: "on",
-    logLevel: "Error",
+    logLevel: "error",
     showSwfDownload: false,
     splashScreen: false,
     contextMenu: "off",
     unmuteOverlay: "hidden",
+    forceScale: true,
+    scale: "showAll"
   };
 
   // ====== SWF Parsing & Demuxing ======
@@ -40,23 +42,25 @@
     if (u8.length < 8) throw new Error('无效的 SWF 文件: 长度不足 8 字节');
     const sig = swfSig(u8);
     if (sig === 'FWS') return u8;
-    if (sig !== 'CWS') throw new Error('不支持的 SWF 格式: ' + sig);
+    if (sig !== 'CWS') return u8;
 
-    if (typeof DecompressionStream === 'undefined') throw new Error('内核不支持解压 CWS (DecompressionStream 未定义)');
-    try {
-      const ds = new DecompressionStream('deflate');
-      const stream = new Blob([u8.subarray(8)]).stream().pipeThrough(ds);
-      const body = new Uint8Array(await new Response(stream).arrayBuffer());
-      const out = new Uint8Array(8 + body.length);
-      out.set(u8.subarray(0, 8), 0);
-      out[0] = 0x46; // FWS
-      out.set(body, 8);
-      const len = out.length;
-      out[4] = len & 0xff; out[5] = (len >> 8) & 0xff; out[6] = (len >> 16) & 0xff; out[7] = (len >> 24) & 0xff;
-      return out;
-    } catch (e) {
-      throw new Error('CWS 解压失败: ' + (e && e.message ? e.message : String(e)));
+    if (typeof DecompressionStream !== 'undefined') {
+      try {
+        const ds = new DecompressionStream('deflate');
+        const stream = new Blob([u8.subarray(8)]).stream().pipeThrough(ds);
+        const body = new Uint8Array(await new Response(stream).arrayBuffer());
+        const out = new Uint8Array(8 + body.length);
+        out.set(u8.subarray(0, 8), 0);
+        out[0] = 0x46; // FWS
+        out.set(body, 8);
+        const len = out.length;
+        out[4] = len & 0xff; out[5] = (len >> 8) & 0xff; out[6] = (len >> 16) & 0xff; out[7] = (len >> 24) & 0xff;
+        return out;
+      } catch (e) {
+        return u8;
+      }
     }
+    return u8;
   }
 
   function parseSwf(u8) {
@@ -86,7 +90,7 @@
       tags.push({ tc, tl, tagStart, bodyStart, end: pos });
       if (tc === 0) break;
     }
-    return { u8, headerEnd, fps, frames, tags };
+    return { u8, headerEnd, fps: fps > 0 ? fps : 12, frames: frames > 0 ? frames : 1, tags };
   }
 
   function concatSwf(header, chunks, frameCount) {
@@ -99,20 +103,14 @@
     out[0] = 0x46; out[1] = 0x57; out[2] = 0x53;
     out[4] = total & 0xff; out[5] = (total >> 8) & 0xff;
     out[6] = (total >> 16) & 0xff; out[7] = (total >> 24) & 0xff;
-    out[header.length - 2] = frameCount & 0xff;
-    out[header.length - 1] = (frameCount >> 8) & 0xff;
+    const fc = Math.max(1, frameCount);
+    out[header.length - 2] = fc & 0xff;
+    out[header.length - 1] = (fc >> 8) & 0xff;
     return out;
   }
 
   function isMp3Sync(u8, i) {
     return i + 1 < u8.length && u8[i] === 0xff && (u8[i + 1] & 0xe0) === 0xe0;
-  }
-
-  function mp3SampleRate(h1, h2) {
-    const ver = (h1 >> 3) & 3;
-    const idx = (h2 >> 2) & 3;
-    const table = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
-    return (table[ver] || table[0])[idx] || 11025;
   }
 
   function extractMp3(parsed) {
@@ -132,44 +130,8 @@
     return out;
   }
 
-  function sanitizeMp3Stream(parsed) {
-    const out = parsed.u8.slice();
-    const ssh = parsed.tags.find(t => t.tc === 18 || t.tc === 45);
-    const ssb = parsed.tags.find(t => t.tc === 19);
-    if (ssh && ssb && ssb.tl >= 6 && isMp3Sync(out, ssb.bodyStart + 4)) {
-      const hz = mp3SampleRate(out[ssb.bodyStart + 5], out[ssb.bodyStart + 6]);
-      const stereo = ((out[ssb.bodyStart + 7] >> 6) & 3) === 3 ? 0 : 1;
-      let swfRate = 1;
-      if (hz >= 33000) swfRate = 3;
-      else if (hz >= 16500) swfRate = 2;
-      else if (hz >= 8000) swfRate = 1;
-      out[ssh.bodyStart] = (swfRate << 6) | (1 << 5) | (stereo << 4) | 2;
-      out[ssh.bodyStart + 1] = (swfRate << 6) | (1 << 5) | (stereo << 4);
-      if (ssh.tl >= 6) { out[ssh.bodyStart + 4] = 0; out[ssh.bodyStart + 5] = 0; }
-    }
-    for (const tag of parsed.tags) {
-      if (tag.tc === 19 && tag.tl >= 4) {
-        out[tag.bodyStart + 2] = 0;
-        out[tag.bodyStart + 3] = 0;
-      }
-    }
-    return out;
-  }
-
-  function dropSoundTags(parsed) {
-    const header = parsed.u8.subarray(0, parsed.headerEnd);
-    const chunks = [];
-    let kept = 0;
-    for (const tag of parsed.tags) {
-      if (tag.tc === 18 || tag.tc === 19 || tag.tc === 45) continue;
-      chunks.push(parsed.u8.subarray(tag.tagStart, tag.end));
-      if (tag.tc === 1) kept++;
-    }
-    return parseSwf(concatSwf(header, chunks, kept));
-  }
-
   function buildSeekSwf(parsed, startFrame) {
-    startFrame = Math.max(0, Math.min(startFrame, parsed.frames));
+    startFrame = Math.max(0, Math.min(startFrame, parsed.frames - 1));
     if (startFrame <= 0) return parsed.u8;
     const header = parsed.u8.subarray(0, parsed.headerEnd);
     const chunks = [];
@@ -180,7 +142,7 @@
       chunks.push(parsed.u8.subarray(tag.tagStart, tag.end));
       if (tag.tc === 1) kept++;
     }
-    return concatSwf(header, chunks, kept);
+    return concatSwf(header, chunks, Math.max(1, kept > 0 ? kept : parsed.frames - startFrame));
   }
 
   function normalizeAudioBuffer(buffer, targetPeak) {
@@ -324,14 +286,14 @@
 
   // ====== Player State & Controls ======
   let player = null;
-  let sourceFrames = 0, fps = 12;
+  let sourceFrames = 1, fps = 12;
   let playing = false;
   let playedMs = 0;
   let lastPlayTs = 0;
   let timelineOffset = 0;
   let loading = false;
   let lastName = '';
-  let repairedParsed = null;
+  let parsedSwf = null;
   const playerContainer = document.getElementById('player');
 
   function currentFrame() {
@@ -353,25 +315,49 @@
   }
 
   function getTotalDuration() {
+    if (AudioCtl.mode !== 'none') {
+      const d = AudioCtl.duration();
+      if (d > 0) return d;
+    }
     return sourceFrames > 0 ? sourceFrames / (fps || 12) : 0;
   }
 
   async function playBuffer(u8, name, offsetFrame) {
-    const ruffle = window.RufflePlayer.newest();
+    const ruffle = window.RufflePlayer ? window.RufflePlayer.newest() : null;
+    if (!ruffle) throw new Error('Ruffle 播放内核未加载');
     if (!player) {
       player = ruffle.createPlayer();
       player.style.width = '100%';
       player.style.height = '100%';
+      playerContainer.innerHTML = '';
       playerContainer.appendChild(player);
     }
-    player.config = { autoplay: 'on', letterbox: 'on', scale: 'showAll' };
+    player.config = {
+      autoplay: 'on',
+      letterbox: 'on',
+      logLevel: 'error',
+      showSwfDownload: false,
+      splashScreen: false,
+      contextMenu: 'off',
+      unmuteOverlay: 'hidden',
+      forceScale: true,
+      scale: 'showAll'
+    };
     timelineOffset = offsetFrame || 0;
     playedMs = 0;
     lastPlayTs = performance.now();
     playing = true;
-    const copy = u8.slice();
-    await player.load({ data: copy.buffer, swfFileName: name });
-    try { player.volume = AudioCtl.mode !== 'none' ? 0 : currentVolumeGain; } catch (e) {}
+
+    const dataBuffer = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    await player.load({
+      data: dataBuffer,
+      swfFileName: name,
+      autoplay: 'on',
+      splashScreen: false,
+      unmuteOverlay: 'hidden'
+    });
+
+    try { player.volume = AudioCtl.mode !== 'none' ? 0 : Math.max(0, Math.min(currentVolumeGain, 1.0)); } catch (e) {}
     try { window.focus(); document.body.focus(); } catch (e) {}
   }
 
@@ -382,31 +368,27 @@
       AudioCtl.destroy();
       const raw = await toUncompressedSwf(buffer);
       const parsed = parseSwf(raw);
-      sourceFrames = parsed.frames;
+      parsedSwf = parsed;
       fps = parsed.fps || 12;
-      const mp3 = extractMp3(parsed);
-      let video = parsed;
-      if (mp3 && mp3.length) {
-        if (await AudioCtl.initFromMp3(mp3)) {
-          video = dropSoundTags(parsed);
-        } else {
-          video = parseSwf(sanitizeMp3Stream(parsed));
-        }
-      }
-      repairedParsed = video;
 
-      const duration = getTotalDuration();
-      postMsg({ type: 'ready', duration, fps, frames: sourceFrames });
+      const mp3 = extractMp3(parsed);
+      if (mp3 && mp3.length) {
+        await AudioCtl.initFromMp3(mp3);
+      }
+
+      const trueDuration = getTotalDuration();
+      sourceFrames = Math.max(parsed.frames, Math.round(trueDuration * fps));
+      postMsg({ type: 'ready', duration: trueDuration, fps, frames: sourceFrames });
 
       const startFrame = startPosition > 0 ? Math.round(startPosition * fps) : 0;
       if (startFrame > 0) {
-        const seekData = buildSeekSwf(video, startFrame);
+        const seekData = buildSeekSwf(parsed, startFrame);
         await playBuffer(seekData, name, startFrame);
         if (AudioCtl.mode !== 'none') {
           try { await AudioCtl.play(startPosition); } catch (e) { playing = false; }
         }
       } else {
-        await playBuffer(video.u8, name, 0);
+        await playBuffer(parsed.u8, name, 0);
         if (AudioCtl.mode !== 'none') {
           try { await AudioCtl.play(0); } catch (e) { playing = false; }
         }
@@ -419,23 +401,23 @@
   }
 
   async function seekTo(seconds) {
-    if (!repairedParsed) return;
+    if (!parsedSwf) return;
     const targetSec = Math.max(0, Math.min(seconds, getTotalDuration()));
     const frame = Math.max(0, Math.min(Math.round(targetSec * (fps || 12)), Math.max(0, sourceFrames - 1)));
     loading = true;
     try {
       AudioCtl.pause();
-      const data = buildSeekSwf(repairedParsed, frame);
+      const data = buildSeekSwf(parsedSwf, frame);
       await playBuffer(data, lastName, frame);
       if (AudioCtl.mode !== 'none') {
-        try { await AudioCtl.play(frame / (fps || 12)); } catch (e) { playing = false; }
+        try { await AudioCtl.play(targetSec); } catch (e) { playing = false; }
       }
       timelineOffset = frame;
       playedMs = 0;
       lastPlayTs = performance.now();
       postMsg({
         type: 'time',
-        time: frame / (fps || 12),
+        time: targetSec,
         frame: frame,
         duration: getTotalDuration(),
         playing: playing
@@ -452,11 +434,11 @@
     playing = p;
     if (p) {
       lastPlayTs = performance.now();
-      player.play();
+      try { player.play(); } catch (e) {}
       if (AudioCtl.mode !== 'none') AudioCtl.play().catch(() => {});
     } else {
       playedMs += performance.now() - lastPlayTs;
-      player.pause();
+      try { player.pause(); } catch (e) {}
       AudioCtl.pause();
     }
   }
@@ -488,15 +470,19 @@
         try { player.pause(); } catch (e) {}
       }
       playing = false;
+      playedMs = 0;
+      timelineOffset = 0;
     },
     seek(seconds) {
       seekTo(seconds);
     },
     setVolume(vol) {
-      const v = Math.max(0, Math.min(vol, 2.0));
+      const v = Math.max(0, Math.min(vol, 1.0));
       currentVolumeGain = v;
       if (AudioCtl.mode !== 'none') AudioCtl.setVolume(v);
-      else if (player) player.volume = Math.min(1, v);
+      else if (player) {
+        try { player.volume = v; } catch (e) {}
+      }
     }
   };
 
@@ -505,13 +491,18 @@
     if (!player || !sourceFrames) return;
     if (!loading) {
       let isP = false;
-      try { isP = !!player.isPlaying; } catch (e) {}
+      try {
+        if (typeof player.isPlaying === 'boolean') isP = player.isPlaying;
+        else if (AudioCtl.mode !== 'none') isP = AudioCtl.playing;
+      } catch (e) {}
       if (isP !== playing) setPlaying(isP);
+
       const dur = AudioCtl.duration();
       if (playing && AudioCtl.mode !== 'none' && dur > 0 && AudioCtl.currentTime() >= dur - 0.05) {
         setPlaying(false);
         postMsg({ type: 'ended' });
       }
+
       postMsg({
         type: 'time',
         time: getCurrentTime(),
@@ -522,7 +513,7 @@
     }
   }, 200);
 
-  // ====== Mouse & Touch & Wheel & Keyboard Forwarding (Capture Phase) ======
+  // ====== Mouse & Touch & Wheel & Keyboard Forwarding ======
   function onActivity() {
     postMsg({ type: 'userActivity' });
   }

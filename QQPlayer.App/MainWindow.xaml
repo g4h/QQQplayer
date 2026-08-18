@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:QQPlayer.App.Views">
 
-    <Grid x:Name="RootGrid" Background="Transparent"
+    <Grid x:Name="RootGrid" Background="{StaticResource WindowBackgroundBrush}"
           AllowDrop="True" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -13,11 +13,11 @@
         </Grid.RowDefinitions>
 
         <!-- Custom Immersive Title Bar -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="38" Background="Transparent" Padding="16,0,0,0">
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="38" Background="{StaticResource TitleBarBackgroundBrush}" Padding="16,0,0,0">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Left">
                 <Image Source="ms-appx:///Assets/app.png" Width="20" Height="20" VerticalAlignment="Center" />
                 <TextBlock Text="QQPlayer" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                <Border Background="#14FFFFFF" CornerRadius="8" Padding="5,1" VerticalAlignment="Center">
+                <Border Background="{StaticResource AccentSubtleBrush}" BorderBrush="{StaticResource AccentSubtleBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="5,1" VerticalAlignment="Center">
                     <TextBlock Text="PRO" FontSize="9" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" />
                 </Border>
             </StackPanel>
@@ -31,24 +31,37 @@
             IsSettingsVisible="False"
             OpenPaneLength="210"
             SelectionChanged="OnSelectionChanged"
-            Loaded="OnLoaded">
+            Loaded="OnLoaded"
+            Background="{StaticResource WindowBackgroundBrush}">
             <NavigationView.MenuItems>
-                <NavigationViewItem Tag="player" Content="正在播放" ToolTipService.ToolTip="播放">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE714;" FontFamily="Segoe Fluent Icons" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem Tag="newlibrary" Content="新建媒体库" ToolTipService.ToolTip="新建媒体库">
+                <NavigationViewItem Tag="newlibrary" Content="新建媒体库" Foreground="{StaticResource TextPrimaryBrush}" ToolTipService.ToolTip="新建媒体库">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE710;" FontFamily="Segoe Fluent Icons" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Tag="settings" Content="设置" ToolTipService.ToolTip="设置">
+                <NavigationViewItem Tag="settings" Foreground="{StaticResource TextPrimaryBrush}" ToolTipService.ToolTip="设置">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.Content>
+                        <Grid Margin="0,0,10,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="设置" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock
+                                Grid.Column="1"
+                                x:Name="PaneVersionText"
+                                Text="v2.1.0"
+                                FontSize="10.5"
+                                Foreground="{StaticResource TextTertiaryBrush}"
+                                VerticalAlignment="Center"
+                                Margin="8,0,0,0" />
+                        </Grid>
+                    </NavigationViewItem.Content>
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 

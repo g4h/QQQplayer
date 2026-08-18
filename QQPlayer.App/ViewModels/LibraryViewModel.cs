@@ -127,11 +127,12 @@ public partial class LibraryItemViewModel : ObservableObject
 }
 
 /// <summary>A browsable directory: full path + display name (last segment).</summary>
-public sealed record DirectoryEntry(string FullPath, string Name, bool IsHidden = false, bool IsPlayed = false, int ItemCount = 0)
+public sealed record DirectoryEntry(string FullPath, string Name, bool IsHidden = false, bool IsPlayed = false, int ItemCount = 0, bool IsFavorite = false)
 {
     public double TileOpacity => IsHidden ? 0.45 : 1;
     public double PlayedOpacity => IsPlayed ? 1 : 0;
     public string CountText => ItemCount > 0 ? $"{ItemCount} 个视频" : "文件夹";
+    public Microsoft.UI.Xaml.Visibility FavoriteVisibility => IsFavorite ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 }
 
 /// <summary>Clickable breadcrumb segment. Empty Path = library root.</summary>
@@ -152,6 +153,7 @@ public partial class LibraryViewModel : ObservableObject
     public ObservableCollection<LibraryItemViewModel> ContinueWatching { get; } = new();
     public ObservableCollection<DirectoryEntry> SubDirectories { get; } = new();
     public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = new();
+    public HashSet<string> FavoritePaths { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Empty string = root level (library folders); otherwise the directory being browsed.</summary>
     public string CurrentDirectory { get; private set; } = string.Empty;
@@ -238,14 +240,14 @@ public partial class LibraryViewModel : ObservableObject
         });
     }
 
-    public void ResetForLibrary(int libraryId)
+    public void ResetForLibrary(int libraryId, string initialDirectory = "")
     {
-        if (CurrentLibraryId != libraryId || IsJellyfin)
+        if (CurrentLibraryId != libraryId || IsJellyfin || CurrentDirectory != initialDirectory)
         {
             CurrentLibraryId = libraryId;
             JellyfinRootId = null;
             JellyfinParentId = null;
-            CurrentDirectory = string.Empty;
+            CurrentDirectory = initialDirectory;
             SearchText = string.Empty;
         }
     }
@@ -303,10 +305,12 @@ public partial class LibraryViewModel : ObservableObject
         try
         {
             hidden = await _library.GetHiddenPathsAsync(libId);
+            FavoritePaths = await _library.GetFavoritePathsAsync(libId);
         }
         catch
         {
             hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            FavoritePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
         var showHidden = _settingsStore.Load().ShowHiddenFolders;
         List<(string Path, bool Hidden, bool Played)> subDirs;
@@ -634,9 +638,22 @@ public partial class LibraryViewModel : ObservableObject
             var name = d.Path.StartsWith("jf:", StringComparison.Ordinal) && d.Path.Contains('|')
                 ? d.Path[(d.Path.IndexOf('|') + 1)..]
                 : System.IO.Path.GetFileName(d.Path.TrimEnd('\\', '/'));
-            SubDirectories.Add(new DirectoryEntry(d.Path, name, d.Hidden, d.Played));
+            var isFav = FavoritePaths.Contains(d.Path);
+            SubDirectories.Add(new DirectoryEntry(d.Path, name, d.Hidden, d.Played, 0, isFav));
         }
     }
+
+    public async Task<bool> ToggleFavoriteDirectoryAsync(string path, string name = "")
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        var isFav = await _library.ToggleFavoriteFolderAsync(CurrentLibraryId, path, name);
+        FavoritePaths = await _library.GetFavoritePathsAsync(CurrentLibraryId);
+        await LoadCurrentDirectoryAsync();
+        return isFav;
+    }
+
+    public bool IsDirectoryFavorited(string path) =>
+        !string.IsNullOrEmpty(path) && FavoritePaths.Contains(path);
 
     public async Task HideDirectoryAsync(string path)
     {

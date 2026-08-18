@@ -27,3 +27,36 @@ public sealed record LibraryItem(
         }
     }
 }
+
+/// <summary>Summary information for a library on the home dashboard.</summary>
+public sealed record LibrarySummary(
+    int LibraryId,
+    string LibraryName,
+    int MediaCount,
+    int FolderCount,
+    double TotalDurationSeconds,
+    List<LibraryItem> ContinueWatching);
+
+/// <summary>Summary of a favorited folder for display in Favorites or Home.</summary>
+public sealed record FavoriteFolderSummary(
+    int Id,
+    int LibraryId,
+    string LibraryName,
+    string Path,
+    string Name,
+    int MediaCount,
+    DateTime FavoritedAt);
+
+/// <summary>Detailed favorited folder with contained media items.</summary>
+public sealed record FavoriteFolderDetail(
+    int Id,
+    int LibraryId,
+    string LibraryName,
+    string Path,
+    string Name,
+    int MediaCount,
+    DateTime FavoritedAt,
+    List<LibraryItem> Items);
+
+
+

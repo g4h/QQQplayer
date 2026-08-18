@@ -134,6 +134,11 @@ public sealed partial class PosterCard : UserControl
         HoverOverlay.Visibility = Visibility.Collapsed;
     }
 
+    private void OnCardTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        if (Item is not null) MainWindow.Instance?.PlayItem(Item);
+    }
+
     private void OnPlayClick(object sender, RoutedEventArgs e)
     {
         if (Item is not null) MainWindow.Instance?.PlayItem(Item);

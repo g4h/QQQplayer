@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="QQPlayer.App.Views.FavoritesView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:QQPlayer.App.Controls"
+    xmlns:vm="using:QQPlayer.App.ViewModels"
+    NavigationCacheMode="Required"
+    Loaded="OnLoaded">
+
+    <Grid Padding="36,28" RowSpacing="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Header -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Title & Stats Badge -->
+            <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE735;" FontFamily="Segoe Fluent Icons" FontSize="24" Foreground="#FFF59E0B" VerticalAlignment="Center" />
+                <TextBlock Text="我的收藏夹" FontSize="26" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+
+                <Border
+                    Background="{StaticResource AccentSubtleBrush}"
+                    BorderBrush="{StaticResource AccentSubtleBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10,4"
+                    VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{StaticResource AccentLightBrush}" />
+                        <TextBlock Text="{Binding StatsSummary}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentLightBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Loading Ring -->
+                <ProgressRing
+                    IsActive="{Binding IsLoading}"
+                    Width="16" Height="16"
+                    Visibility="{Binding LoadingVisibility}"
+                    VerticalAlignment="Center" />
+            </StackPanel>
+
+            <!-- Search & Actions -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <AutoSuggestBox
+                    x:Name="SearchBox"
+                    PlaceholderText="搜索收藏文件夹..."
+                    QueryIcon="Find"
+                    Width="240"
+                    TextChanged="OnSearchTextChanged" />
+                <Button Click="OnRefreshClick" ToolTipService.ToolTip="刷新">
+                    <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" FontSize="13" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Main Content Area -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="32" Padding="0,4,16,24">
+
+                <!-- Empty State -->
+                <Border
+                    Background="#0DFFFFFF"
+                    BorderBrush="{StaticResource CardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    Padding="36,36"
+                    HorizontalAlignment="Stretch"
+                    Visibility="{Binding EmptyVisibility}">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+                        <Border Background="{StaticResource AccentSubtleBrush}" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
+                            <FontIcon Glyph="&#xE735;" FontFamily="Segoe Fluent Icons" FontSize="28" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="暂无收藏的文件夹" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="在任何媒体库中右键点击文件夹选择「加入收藏」，即可将其固定在左侧导航栏与收藏夹中快速访问。" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Favorited Groups List -->
+                <ItemsControl ItemsSource="{Binding Groups}" Visibility="{Binding ContentVisibility}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:FavoriteFolderGroupViewModel">
+                            <StackPanel Spacing="12" Margin="0,0,0,24">
+                                <!-- Folder Header -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Left Title -->
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <Border Background="{StaticResource AccentSubtleBrush}" CornerRadius="8" Padding="6,4" VerticalAlignment="Center">
+                                            <FontIcon Glyph="&#xE735;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentLightBrush}" />
+                                        </Border>
+                                        <TextBlock Text="{x:Bind Name}" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                        <Border Background="#14FFFFFF" CornerRadius="6" Padding="6,2" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind LibraryName}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        </Border>
+                                        <TextBlock Text="{x:Bind CountText}" FontSize="12" Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center" />
+
+                                        <Button
+                                            Content="进入目录 ❯"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Foreground="{StaticResource AccentBrush}"
+                                            FontSize="12"
+                                            FontWeight="SemiBold"
+                                            Padding="6,2"
+                                            Margin="4,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Tapped="OnOpenFolderTapped"
+                                            Tag="{x:Bind}" />
+                                    </StackPanel>
+
+                                    <!-- Right Actions -->
+                                    <Button
+                                        Grid.Column="1"
+                                        Content="取消收藏"
+                                        FontSize="11"
+                                        Padding="8,3"
+                                        Background="Transparent"
+                                        BorderBrush="{StaticResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        Foreground="{StaticResource TextSecondaryBrush}"
+                                        Tapped="OnUnfavoriteTapped"
+                                        Tag="{x:Bind}" />
+                                </Grid>
+
+                                <!-- Contained Videos Horizontal Scroll -->
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                                    <ItemsControl ItemsSource="{x:Bind Items}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="14" Padding="0,4,0,8" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                                                <controls:PosterCard Item="{x:Bind}" Width="214" Height="158" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

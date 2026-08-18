@@ -3,8 +3,8 @@
     x:Class="QQPlayer.App.Controls.PosterCard"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Width="250"
-    Height="185"
+    Width="214"
+    Height="158"
     PointerEntered="OnPointerEntered"
     PointerExited="OnPointerExited">
 
@@ -13,7 +13,8 @@
         Background="{StaticResource CardBackgroundBrush}"
         CornerRadius="{StaticResource CardCornerRadius}"
         BorderBrush="{StaticResource CardBorderBrush}"
-        BorderThickness="1">
+        BorderThickness="1"
+        Tapped="OnCardTapped">
         <Border.ContextFlyout>
             <MenuFlyout>
                 <MenuFlyoutItem Text="播放" Click="OnPlayClick">
@@ -47,7 +48,7 @@
 
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="140" />
+                <RowDefinition Height="120" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 

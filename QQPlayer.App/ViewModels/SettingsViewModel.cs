@@ -73,6 +73,12 @@ public partial class SettingsViewModel : ObservableObject
     private int skipForwardSeconds = 10;
 
     [ObservableProperty]
+    private bool autoPlayNext = true;
+
+    [ObservableProperty]
+    private string themeSkin = "light_pure";
+
+    [ObservableProperty]
     private string jellyfinServerUrl = string.Empty;
 
     [ObservableProperty]
@@ -94,8 +100,7 @@ public partial class SettingsViewModel : ObservableObject
 
     public bool JellyfinConnected => _jellyfin.IsConnected;
 
-    public SettingsViewModel(MediaLibraryService library, PlaybackManager playback,
-        SettingsStore settingsStore, JellyfinClient jellyfin, DispatcherQueue dispatcher)
+    public SettingsViewModel(MediaLibraryService library, PlaybackManager playback, SettingsStore settingsStore, JellyfinClient jellyfin, DispatcherQueue dispatcher)
     {
         _library = library;
         _playback = playback;
@@ -106,10 +111,10 @@ public partial class SettingsViewModel : ObservableObject
         var settings = settingsStore.Load();
         DecodeModeIndex = settings.DecodeMode switch
         {
-            "auto" => 0,
             "nvdec" => 1,
             "d3d11va" => 2,
-            _ => 3
+            "software" => 3,
+            _ => 0
         };
         CompatibilityMode = settings.CompatibilityMode;
         UpscaleEnabled = settings.UpscaleEnabled;
@@ -118,6 +123,8 @@ public partial class SettingsViewModel : ObservableObject
         ShowHiddenFolders = settings.ShowHiddenFolders;
         SkipBackwardSeconds = settings.SkipBackwardSeconds > 0 ? settings.SkipBackwardSeconds : 10;
         SkipForwardSeconds = settings.SkipForwardSeconds > 0 ? settings.SkipForwardSeconds : 10;
+        AutoPlayNext = settings.AutoPlayNext;
+        ThemeSkin = string.IsNullOrEmpty(settings.ThemeSkin) ? "light_pure" : settings.ThemeSkin;
         JellyfinServerUrl = settings.JellyfinServerUrl;
         JellyfinUserName = settings.JellyfinUserName;
         JellyfinIgnoreCert = settings.JellyfinIgnoreCertificateErrors;
@@ -223,7 +230,11 @@ public partial class SettingsViewModel : ObservableObject
         settings.ShowHiddenFolders = ShowHiddenFolders;
         settings.SkipBackwardSeconds = SkipBackwardSeconds > 0 ? SkipBackwardSeconds : 10;
         settings.SkipForwardSeconds = SkipForwardSeconds > 0 ? SkipForwardSeconds : 10;
+        settings.AutoPlayNext = AutoPlayNext;
+        settings.ThemeSkin = ThemeSkin;
         _settingsStore.Save(settings);
+
+        ThemeManager.ApplySkin(ThemeSkin);
 
         try
         {
@@ -237,6 +248,12 @@ public partial class SettingsViewModel : ObservableObject
         _playback.Pipeline.ApplyUpscale();
         _playback.Pipeline.Interpolation = (InterpolationLevel)InterpolationLevel;
         _playback.Pipeline.ApplyInterpolation();
+    }
+
+    public void SelectSkin(string skinId)
+    {
+        ThemeSkin = skinId;
+        Save();
     }
 
     public async Task<string?> ConnectJellyfinAsync()

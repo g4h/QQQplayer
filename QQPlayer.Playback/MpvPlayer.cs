@@ -18,7 +18,7 @@ public sealed class MpvPlayer : IDisposable
 {
     private readonly MpvInstance _mpv;
     private readonly ILogger? _logger;
-    private ulong _obsTimePos, _obsDuration, _obsPause;
+    private ulong _obsTimePos, _obsDuration, _obsPause, _obsEof;
     private PlaybackState _state = PlaybackState.Idle;
     private double? _pendingSeek;
 
@@ -90,6 +90,14 @@ public sealed class MpvPlayer : IDisposable
                 else if (_state is PlaybackState.Paused)
                     SetState(PlaybackState.Playing);
                 PauseChanged?.Invoke(b);
+            }
+        });
+        _obsEof = _mpv.Observe("eof-reached", MpvNative.FORMAT_FLAG, c =>
+        {
+            if (c.Value is bool b && b)
+            {
+                SetState(PlaybackState.Ended);
+                PlaybackEnded?.Invoke(PlaybackEndedReason.Completed);
             }
         });
     }
@@ -316,6 +324,7 @@ public sealed class MpvPlayer : IDisposable
         _mpv.Unobserve(_obsTimePos);
         _mpv.Unobserve(_obsDuration);
         _mpv.Unobserve(_obsPause);
+        _mpv.Unobserve(_obsEof);
         _mpv.Dispose();
     }
 }

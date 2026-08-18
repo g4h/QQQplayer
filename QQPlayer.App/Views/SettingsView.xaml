@@ -143,7 +143,155 @@
                 </Border>
             </StackPanel>
 
-            <!-- Group 4: Playback & Hardware Decoding -->
+            <!-- Group 4: Appearance & Theme Skins -->
+            <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="{StaticResource AccentBrush}" />
+                    <TextBlock Text="外观与个性化皮肤" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource CardCornerRadius}" Padding="16,14">
+                    <StackPanel Spacing="14">
+                        <TextBlock Text="选择您偏好的主题色调与界面质感，即刻实时生效：" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" />
+
+                        <!-- Section 1: Bright & Light Series (3) -->
+                        <StackPanel Spacing="10">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="☀️ 明亮清爽系列" FontWeight="Bold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="（素雅明澈、高对比通透视觉）" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <VariableSizedWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="3" ItemWidth="270" ItemHeight="95">
+                                <!-- Skin 1: light_pure -->
+                                <Border x:Name="SkinCard_light_pure" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="light_pure" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="38" Height="38" CornerRadius="19" Background="#E8EEF5" BorderBrush="#CBD5E1" BorderThickness="1" VerticalAlignment="Center">
+                                            <Border Width="20" Height="20" CornerRadius="10" Background="#2563EB" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="冰川雪白" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="冷调灰银底色，宝蓝点缀" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon x:Name="SkinCheck_light_pure" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- Skin 2: light_warm -->
+                                <Border x:Name="SkinCard_light_warm" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="light_warm" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="38" Height="38" CornerRadius="19" Background="#F5E8D3" BorderBrush="#DEC096" BorderThickness="1" VerticalAlignment="Center">
+                                            <Border Width="20" Height="20" CornerRadius="10" Background="#D97706" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="暖杏奶咖" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="醇厚暖杏米黄，焦糖暖金" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon x:Name="SkinCheck_light_warm" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- Skin 3: light_sky -->
+                                <Border x:Name="SkinCard_light_sky" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="light_sky" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="38" Height="38" CornerRadius="19" Background="#D8EEFF" BorderBrush="#93C5FD" BorderThickness="1" VerticalAlignment="Center">
+                                            <Border Width="20" Height="20" CornerRadius="10" Background="#0284C7" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="晴空蔚蓝" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="通透蔚蓝晴空，耀目天蓝" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon x:Name="SkinCheck_light_sky" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                </Border>
+                            </VariableSizedWrapGrid>
+                        </StackPanel>
+
+                        <!-- Section 2: Vivid & Vibrant Series (3) -->
+                        <StackPanel Spacing="10" Margin="0,6,0,0">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="🌈 鲜艳浓郁系列" FontWeight="Bold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="（高饱和度、沉浸冲击视觉）" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <VariableSizedWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="3" ItemWidth="270" ItemHeight="95">
+                                <!-- Skin 4: vivid_cyber -->
+                                <Border x:Name="SkinCard_vivid_cyber" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="vivid_cyber" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="38" Height="38" CornerRadius="19" Background="#381452" BorderBrush="#80FF007F" BorderThickness="1" VerticalAlignment="Center">
+                                            <Border Width="20" Height="20" CornerRadius="10" Background="#FF007F" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="赛博霓光" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="高能电竞霓光，洋红与幽紫" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon x:Name="SkinCheck_vivid_cyber" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- Skin 5: vivid_azure -->
+                                <Border x:Name="SkinCard_vivid_azure" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="vivid_azure" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="38" Height="38" CornerRadius="19" Background="#0D306B" BorderBrush="#8000D2FF" BorderThickness="1" VerticalAlignment="Center">
+                                            <Border Width="20" Height="20" CornerRadius="10" Background="#00D2FF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="蔚蓝深海" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="高饱和皇家深蓝，荧光青蓝" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon x:Name="SkinCheck_vivid_azure" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- Skin 6: vivid_sunset -->
+                                <Border x:Name="SkinCard_vivid_sunset" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="vivid_sunset" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="38" Height="38" CornerRadius="19" Background="#4A1523" BorderBrush="#80FF5722" BorderThickness="1" VerticalAlignment="Center">
+                                            <Border Width="20" Height="20" CornerRadius="10" Background="#FF5722" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="赤霞落日" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock Text="火烈珊瑚橙与深邃红酒霞光" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <FontIcon x:Name="SkinCheck_vivid_sunset" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                </Border>
+                            </VariableSizedWrapGrid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Group 5: Playback & Hardware Decoding -->
             <StackPanel Spacing="10">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <FontIcon Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="16" Foreground="{StaticResource AccentBrush}" />
@@ -211,6 +359,27 @@
                                 <ComboBoxItem Content="30 秒" Tag="30" />
                                 <ComboBoxItem Content="60 秒" Tag="60" />
                             </ComboBox>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- Auto Play Next Video -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="自动连播 (播放同目录下下一个文件)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="当前文件播放结束时，自动播放该目录下的下一个视频文件" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="AutoPlayNextSwitch"
+                                OnContent="开启"
+                                OffContent="关闭"
+                                Toggled="OnAutoPlayNextToggled"
+                                VerticalAlignment="Center" />
                         </Grid>
 
                         <Border Height="1" Background="{StaticResource CardBorderBrush}" />

@@ -100,6 +100,7 @@ public partial class App : Application
         pipeline.Interpolation = (InterpolationLevel)saved.InterpolationLevel;
         pipeline.ApplyDecodeMode();
         player.SetVolume(saved.Volume);
+        ThemeManager.ApplySkin(saved.ThemeSkin);
         var playbackManager = new PlaybackManager(player, pipeline, history, Logger);
 
         // ---- Core ----
@@ -124,6 +125,8 @@ public partial class App : Application
         Services.Register(() => playbackManager);
         Services.Register(() => flashEngine);
         var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        Services.Register(() => new HomeViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
+        Services.Register(() => new FavoritesViewModel(library, dispatcherQueue));
         Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new PlayerViewModel(playbackManager, flashEngine, library, dispatcherQueue, settingsStore));
         Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
