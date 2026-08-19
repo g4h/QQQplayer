@@ -31,6 +31,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly SettingsStore _settingsStore;
     private readonly JellyfinClient _jellyfin;
     private readonly DispatcherQueue _dispatcher;
+    private readonly SubtitleTranslationService _translator;
 
     public ObservableCollection<LibraryFolderViewModel> Folders { get; } = new();
     public ObservableCollection<HiddenFolderViewModel> HiddenFolders { get; } = new();
@@ -89,6 +90,15 @@ public partial class SettingsViewModel : ObservableObject
     private int subtitleFontSize = 44;
 
     [ObservableProperty]
+    private bool enableSubtitleTranslation;
+
+    [ObservableProperty]
+    private string subtitleTranslationModel = SubtitleLlmCatalog.DefaultModelId;
+
+    [ObservableProperty]
+    private string subtitleTranslationStatus = string.Empty;
+
+    [ObservableProperty]
     private string jellyfinServerUrl = string.Empty;
 
     [ObservableProperty]
@@ -110,13 +120,16 @@ public partial class SettingsViewModel : ObservableObject
 
     public bool JellyfinConnected => _jellyfin.IsConnected;
 
-    public SettingsViewModel(MediaLibraryService library, PlaybackManager playback, SettingsStore settingsStore, JellyfinClient jellyfin, DispatcherQueue dispatcher)
+    public SettingsViewModel(MediaLibraryService library, PlaybackManager playback, SettingsStore settingsStore, JellyfinClient jellyfin, DispatcherQueue dispatcher, SubtitleTranslationService translator)
     {
         _library = library;
         _playback = playback;
         _settingsStore = settingsStore;
         _jellyfin = jellyfin;
         _dispatcher = dispatcher;
+        _translator = translator;
+        _translator.StatusChanged += () => _dispatcher.TryEnqueue(() =>
+            SubtitleTranslationStatus = _translator.Status);
 
         var settings = settingsStore.Load();
         DecodeModeIndex = settings.DecodeMode switch
@@ -138,6 +151,11 @@ public partial class SettingsViewModel : ObservableObject
         EnableSubtitleWordLookup = settings.EnableSubtitleWordLookup;
         SubtitleLookupAutoPause = settings.SubtitleLookupAutoPause;
         SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 44;
+        EnableSubtitleTranslation = settings.EnableSubtitleTranslation;
+        SubtitleTranslationModel = string.IsNullOrWhiteSpace(settings.SubtitleTranslationModel)
+            ? SubtitleLlmCatalog.DefaultModelId
+            : settings.SubtitleTranslationModel;
+        SubtitleTranslationStatus = _translator.DescribeAvailability(SubtitleTranslationModel);
         JellyfinServerUrl = settings.JellyfinServerUrl;
         JellyfinUserName = settings.JellyfinUserName;
         JellyfinIgnoreCert = settings.JellyfinIgnoreCertificateErrors;
@@ -265,6 +283,10 @@ public partial class SettingsViewModel : ObservableObject
         settings.EnableSubtitleWordLookup = EnableSubtitleWordLookup;
         settings.SubtitleLookupAutoPause = SubtitleLookupAutoPause;
         settings.SubtitleFontSize = SubtitleFontSize > 0 ? SubtitleFontSize : 44;
+        settings.EnableSubtitleTranslation = EnableSubtitleTranslation;
+        settings.SubtitleTranslationModel = string.IsNullOrWhiteSpace(SubtitleTranslationModel)
+            ? SubtitleLlmCatalog.DefaultModelId
+            : SubtitleTranslationModel;
         _settingsStore.Save(settings);
 
         ThemeManager.ApplySkin(ThemeSkin);
@@ -275,6 +297,8 @@ public partial class SettingsViewModel : ObservableObject
             App.Services.Resolve<PlayerViewModel>()?.RefreshSubtitleSettings();
         }
         catch { }
+
+        RefreshTranslationStatus();
 
         _playback.Pipeline.DecodeMode = ToHwDecMode(DecodeModeIndex);
         _playback.Pipeline.UpscaleEnabled = UpscaleEnabled;
@@ -327,6 +351,31 @@ public partial class SettingsViewModel : ObservableObject
     {
         await _library.UnhideFolderAsync(folder.LibraryId, folder.Path);
         await LoadAsync();
+    }
+
+    public void RefreshTranslationStatus()
+    {
+        SubtitleTranslationStatus = EnableSubtitleTranslation
+            ? _translator.Status is "未启用" or ""
+                ? _translator.DescribeAvailability(SubtitleTranslationModel)
+                : _translator.Status
+            : _translator.DescribeAvailability(SubtitleTranslationModel);
+    }
+
+    public void OpenModelsFolder()
+    {
+        var dir = SubtitleLlmCatalog.ExpectedFolder(SubtitleTranslationModel);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = dir,
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     private static HwDecMode ToHwDecMode(int index) => index switch

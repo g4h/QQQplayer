@@ -25,6 +25,8 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="LLamaSharp" Version="0.27.0" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.27.0" GeneratePathProperty="true" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.4.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.8249" />
     <!-- PRI generation/MSIX tasks for SDK-style builds without Visual Studio (imported after WindowsAppSDK). -->
@@ -37,6 +39,18 @@
     <ProjectReference Include="..\QQPlayer.Core\QQPlayer.Core.csproj" />
     <ProjectReference Include="..\QQPlayer.Playback\QQPlayer.Playback.csproj" />
   </ItemGroup>
+  <!-- LLamaSharp 0.27 puts natives in LLamaSharpRuntimes (not runtimes/), and ships 4 SIMD copies. Copy AVX2 only to output root. -->
+  <Target Name="CopyLlamaSharpAvx2Natives" AfterTargets="CopyFilesToOutputDirectory;Publish">
+    <PropertyGroup>
+      <_LlamaAvx2>$(PkgLLamaSharp_Backend_Cpu)\LLamaSharpRuntimes\win-x64\native\avx2</_LlamaAvx2>
+    </PropertyGroup>
+    <ItemGroup>
+      <_LlamaNatives Include="$(_LlamaAvx2)\*.dll" Condition="Exists('$(_LlamaAvx2)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_LlamaNatives)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="'@(_LlamaNatives)' != ''" />
+    <Copy SourceFiles="@(_LlamaNatives)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="'@(_LlamaNatives)' != '' AND '$(PublishDir)' != '' AND Exists('$(PublishDir)')" />
+    <Warning Text="LLamaSharp AVX2 natives not found at $(_LlamaAvx2)" Condition="'@(_LlamaNatives)' == ''" />
+  </Target>
   <!-- SatelliteResourceLanguages does not always stop WinUI .mui copy; delete the rest after copy. -->
   <Target Name="KeepOnlyChineseAndEnglishLocales" AfterTargets="CopyFilesToOutputDirectory;Publish">
     <ItemGroup>

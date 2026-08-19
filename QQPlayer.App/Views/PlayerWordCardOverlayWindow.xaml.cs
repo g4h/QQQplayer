@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
+using QQPlayer.App.Services;
 using QQPlayer.Core.Services;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -25,7 +26,6 @@ public sealed partial class PlayerWordCardOverlayWindow : Window
     private const int SW_SHOWNOACTIVATE = 4;
     private const int SW_HIDE = 0;
 
-    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     private static SpeechSynthesizer? _speechSynth;
     private static MediaPlayer? _speechPlayer;
     private static readonly object _synthLock = new();
@@ -51,16 +51,17 @@ public sealed partial class PlayerWordCardOverlayWindow : Window
         {
             presenter.SetBorderAndTitleBar(false, false);
             presenter.IsResizable = false;
-            presenter.IsAlwaysOnTop = true;
+            presenter.IsAlwaysOnTop = false;
         }
 
         _ = SetWindowLongPtr(_hwnd, GWL_STYLE, (IntPtr)unchecked((int)(WS_POPUP | WS_CLIPSIBLINGS)));
         _ = SetWindowLongPtr(_hwnd, GWL_EXSTYLE, (IntPtr)unchecked((int)(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)));
+        OverlayZOrder.ClearTopmost(_hwnd);
 
         _leaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _leaveTimer.Tick += OnLeaveTimerTick;
 
-        SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 320, 135, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+        SetWindowPos(_hwnd, OverlayZOrder.Top, -32000, -32000, 320, 135, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
 
     public void SetOwner(IntPtr ownerHwnd)
@@ -94,8 +95,10 @@ public sealed partial class PlayerWordCardOverlayWindow : Window
         var screenY = wordTopScreenY - cardPixelH - (int)(10 * scale);
         if (screenX < 20) screenX = 20;
 
+        var already = _isVisible;
         _isVisible = true;
-        SetWindowPos(_hwnd, HWND_TOPMOST, screenX, screenY, cardPixelW, cardPixelH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        var (after, flags) = OverlayZOrder.Place(already, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(_hwnd, after, screenX, screenY, cardPixelW, cardPixelH, flags);
 
         _lookupCts?.Cancel();
         _lookupCts = new CancellationTokenSource();

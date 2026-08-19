@@ -36,6 +36,12 @@ public sealed partial class PlayerView : Page
         _clickTimer.Tick += OnDeferredClick;
     }
 
+    public Task EnsureFlashEngineAsync()
+    {
+        _flashEngine ??= App.Services.Resolve<FlashPlaybackEngine>();
+        return _flashEngine.InitializeAsync(FlashWebView);
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
@@ -45,7 +51,8 @@ public sealed partial class PlayerView : Page
         _flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
         DataContext = _vm;
 
-        _ = _flashEngine.InitializeAsync(FlashWebView);
+        if (_vm.IsFlashActive)
+            _ = EnsureFlashEngineAsync();
 
         if (_overlayWindow is null)
         {
@@ -404,6 +411,7 @@ public sealed partial class PlayerView : Page
             {
                 _videoHost?.Hide();
                 FlashWebView.Visibility = Visibility.Visible;
+                _ = EnsureFlashEngineAsync();
             }
             else
             {
@@ -506,7 +514,7 @@ public sealed partial class PlayerView : Page
         var subMargin = isChromeVisible ? 110 : 36;
         _subtitleWindow?.SetTopmost(isFullscreen);
         _subtitleWindow?.SetViewport(screen.X, screen.Y, videoPixelW, videoPixelH, scale, subMargin);
-        if (_vm?.HasMedia == true && _vm?.IsSubtitleLookupEnabled == true && !_vm.IsFlashActive && !string.IsNullOrWhiteSpace(_vm?.CurrentSubtitleText))
+        if (_vm?.IsSubtitleOverlayActive == true)
         {
             _subtitleWindow?.ShowOverlay();
         }

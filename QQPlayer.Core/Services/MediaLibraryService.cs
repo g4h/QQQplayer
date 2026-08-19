@@ -565,6 +565,11 @@ public sealed class MediaLibraryService : IAsyncDisposable
                 var owner = FindOwner(media.Path, activeFolders);
                 if (owner is null)
                 {
+                    // Standalone direct-play files (LibraryId == 0) are kept as long as they exist on disk
+                    if (media.LibraryId == 0 && File.Exists(media.Path))
+                    {
+                        continue;
+                    }
                     removed.Add(media);
                 }
                 else
@@ -881,6 +886,82 @@ public sealed class MediaLibraryService : IAsyncDisposable
         return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.PathKey == key, ct);
     }
 
+    /// <summary>
+    /// Gets existing MediaFile or registers a new standalone/library media file record for direct playback,
+    /// enabling playback history and resume point persistence even for external files.
+    /// </summary>
+    public async Task<MediaFile?> GetOrCreateMediaByPathAsync(string path, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        var existing = await GetMediaByPathAsync(path, ct);
+        if (existing is not null) return existing;
+
+        if (!TryReadFileInfo(path, out var fi)) return null;
+        var full = System.IO.Path.GetFullPath(path);
+        var key = NormalizeFileKey(full);
+
+        await using var db = _dbFactory();
+        var activeFolders = await db.LibraryFolders.AsNoTracking().Where(x => x.IsActive).ToListAsync(ct);
+        var owner = FindOwner(full, activeFolders);
+
+        var media = new MediaFile
+        {
+            PathKey = key,
+            Path = full,
+            FileName = fi.Name,
+            Ext = fi.Extension,
+            Size = fi.Length,
+            Directory = ParentDirectory(full),
+            LibraryId = owner?.LibraryId ?? 0,
+            LibraryFolderId = owner?.Id,
+            AddedAt = DateTime.Now,
+            ModifiedAt = fi.LastWriteTimeUtc
+        };
+
+        if (string.Equals(media.Ext, ".swf", StringComparison.OrdinalIgnoreCase))
+        {
+            var swf = SwfProbe.Probe(full, _logger);
+            if (swf is not null)
+            {
+                media.Duration = swf.Duration;
+                media.Width = swf.Width;
+                media.Height = swf.Height;
+                media.VideoCodec = swf.VideoCodec;
+                media.AudioCodec = swf.AudioCodec;
+            }
+        }
+        else if (_probe is not null)
+        {
+            try
+            {
+                var probe = await _probe.ProbeAsync(full, ct);
+                if (probe is not null)
+                {
+                    media.Duration = probe.Duration;
+                    media.Width = probe.Width;
+                    media.Height = probe.Height;
+                    media.VideoCodec = probe.VideoCodec;
+                    media.AudioCodec = probe.AudioCodec;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Probe failed for direct play file: {Path}", full);
+            }
+        }
+
+        db.MediaFiles.Add(media);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return media;
+        }
+        catch (DbUpdateException)
+        {
+            return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.PathKey == key, ct);
+        }
+    }
+
     /// <summary>Previous/next file in the same directory, ordered naturally by file name.</summary>
     public async Task<MediaFile?> GetAdjacentAsync(int mediaId, int delta, CancellationToken ct = default)
     {
@@ -1125,6 +1206,12 @@ public sealed class MediaLibraryService : IAsyncDisposable
 
     private async Task ScanFolderInternalAsync(LibraryFolder folder, CancellationToken ct)
     {
+        if (!Directory.Exists(folder.Path))
+        {
+            _logger?.LogWarning("ScanFolderInternalAsync skipped: Folder {Path} is currently inaccessible or does not exist", folder.Path);
+            return;
+        }
+
         await using var db = _dbFactory();
         var activeFolders = await db.LibraryFolders.AsNoTracking().Where(x => x.IsActive).ToListAsync(ct);
         var files = EnumerateMediaFiles(folder.Path, folder.Recursive)
@@ -1272,7 +1359,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
             done++;
         }
 
-        var removed = existing.Where(m => !onDisk.Contains(m.Path)).ToList();
+        var removed = existing.Where(m => !onDisk.Contains(m.Path) && !File.Exists(m.Path)).ToList();
         foreach (var item in removed)
             await _thumbnails.DeleteThumbnailForMediaAsync(item.Id, ct);
         if (removed.Count > 0) db.MediaFiles.RemoveRange(removed);

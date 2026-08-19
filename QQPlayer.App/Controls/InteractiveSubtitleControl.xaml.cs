@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
+using Windows.UI.Text;
 
 namespace QQPlayer.App.Controls;
 
@@ -33,6 +34,14 @@ public sealed partial class InteractiveSubtitleControl : UserControl
         DependencyProperty.Register(nameof(AutoPauseOnHover), typeof(bool), typeof(InteractiveSubtitleControl),
             new PropertyMetadata(true));
 
+    public static readonly DependencyProperty TranslationTextProperty =
+        DependencyProperty.Register(nameof(TranslationText), typeof(string), typeof(InteractiveSubtitleControl),
+            new PropertyMetadata(string.Empty, (d, e) => ((InteractiveSubtitleControl)d).RebuildSubtitleUi(((InteractiveSubtitleControl)d).SubtitleText)));
+
+    public static readonly DependencyProperty IsTranslationPendingProperty =
+        DependencyProperty.Register(nameof(IsTranslationPending), typeof(bool), typeof(InteractiveSubtitleControl),
+            new PropertyMetadata(false, (d, e) => ((InteractiveSubtitleControl)d).RebuildSubtitleUi(((InteractiveSubtitleControl)d).SubtitleText)));
+
     public string SubtitleText
     {
         get => (string)GetValue(SubtitleTextProperty);
@@ -55,6 +64,18 @@ public sealed partial class InteractiveSubtitleControl : UserControl
     {
         get => (bool)GetValue(AutoPauseOnHoverProperty);
         set => SetValue(AutoPauseOnHoverProperty, value);
+    }
+
+    public string TranslationText
+    {
+        get => (string)GetValue(TranslationTextProperty);
+        set => SetValue(TranslationTextProperty, value);
+    }
+
+    public bool IsTranslationPending
+    {
+        get => (bool)GetValue(IsTranslationPendingProperty);
+        set => SetValue(IsTranslationPendingProperty, value);
     }
 
     public InteractiveSubtitleControl()
@@ -129,18 +150,14 @@ public sealed partial class InteractiveSubtitleControl : UserControl
 
                 if (isAsciiLetter && IsLookupEnabled)
                 {
-                    // Interactive English Word Button
                     var wordBtn = new Button
                     {
-                        Content = part,
+                        Content = CreateOutlinedText(part, fontSize, FontWeights.Bold, Colors.White),
                         FontSize = fontSize,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = new SolidColorBrush(Colors.White),
                         Background = new SolidColorBrush(Colors.Transparent),
                         BorderThickness = new Thickness(0),
                         Padding = new Thickness(2, 1, 2, 1),
                         Margin = new Thickness(1, 0, 1, 0),
-                        CornerRadius = new CornerRadius(4),
                         VerticalAlignment = VerticalAlignment.Center
                     };
 
@@ -160,22 +177,63 @@ public sealed partial class InteractiveSubtitleControl : UserControl
                 else
                 {
                     // Plain text / punctuation / non-interactive CJK characters / spaces
-                    var textBlock = new TextBlock
-                    {
-                        Text = part,
-                        FontSize = fontSize,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = new SolidColorBrush(Colors.White),
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    linePanel.Children.Add(textBlock);
+                    linePanel.Children.Add(CreateOutlinedText(part, fontSize, FontWeights.SemiBold, Colors.White));
                 }
             }
 
             LinesStackPanel.Children.Add(linePanel);
         }
 
+        var translation = TranslationText?.Trim();
+        if (IsTranslationPending && string.IsNullOrWhiteSpace(translation))
+            translation = "翻译中…";
+        if (!string.IsNullOrWhiteSpace(translation))
+        {
+            var translationBlock = CreateOutlinedText(
+                translation,
+                Math.Max(14, fontSize * 0.78),
+                FontWeights.SemiBold,
+                ColorHelper.FromArgb(0xFF, 0xFD, 0xBA, 0x74));
+            translationBlock.Margin = new Thickness(0, 6, 0, 0);
+            translationBlock.HorizontalAlignment = HorizontalAlignment.Center;
+            LinesStackPanel.Children.Add(translationBlock);
+        }
+
         var size = MeasureContentSize();
         DesiredSizeChanged?.Invoke(size);
+    }
+
+    private static Grid CreateOutlinedText(string text, double fontSize, FontWeight weight, Windows.UI.Color color)
+    {
+        var grid = new Grid
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        var outline = ColorHelper.FromArgb(0xE6, 0x00, 0x00, 0x00);
+        foreach (var (dx, dy) in new[] { (0.0, 1.2), (0.0, -1.2), (1.2, 0.0), (-1.2, 0.0) })
+        {
+            grid.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = fontSize,
+                FontWeight = weight,
+                Foreground = new SolidColorBrush(outline),
+                Margin = new Thickness(dx, dy, -dx, -dy),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                IsHitTestVisible = false
+            });
+        }
+        grid.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = fontSize,
+            FontWeight = weight,
+            Foreground = new SolidColorBrush(color),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center
+        });
+        return grid;
     }
 }

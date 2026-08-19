@@ -20,7 +20,9 @@ public sealed class JellyfinProgressStore : IPlaybackProgressStore, IDisposable
     public JellyfinProgressStore(JellyfinClient client, string? pendingFile = null)
     {
         _client = client;
-        _pendingFile = pendingFile ?? Path.Combine(Path.GetTempPath(), "QQPlayer", "jellyfin-pending.json");
+        _pendingFile = pendingFile ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Qplayer", "jellyfin-pending.json");
         Directory.CreateDirectory(Path.GetDirectoryName(_pendingFile)!);
         LoadPending();
         _client.ConnectionChanged += OnConnectionChanged;

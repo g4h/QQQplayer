@@ -27,6 +27,8 @@ public sealed class VideoSurfaceHost : IDisposable
     private const int WM_SYSKEYDOWN = 0x0104;
     private const int MA_NOACTIVATE = 3;
     private const int HTCLIENT = 1;
+    private const uint CS_VREDRAW = 0x0001;
+    private const uint CS_HREDRAW = 0x0002;
     private const uint CS_DBLCLKS = 0x0008;
     private const int IDC_ARROW = 32512;
     private const int BLACK_BRUSH = 4;
@@ -159,7 +161,7 @@ public sealed class VideoSurfaceHost : IDisposable
         var wc = new WNDCLASSEX
         {
             cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
-            style = CS_DBLCLKS,
+            style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_classProc),
             hInstance = GetModuleHandle(null),
             hCursor = LoadCursor(IntPtr.Zero, new IntPtr(IDC_ARROW)),

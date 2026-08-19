@@ -70,6 +70,12 @@ public sealed partial class SettingsView : Page
             SubtitleLookupSwitch.IsOn = _vm.EnableSubtitleWordLookup;
             SubtitleAutoPauseSwitch.IsOn = _vm.SubtitleLookupAutoPause;
             SelectComboByTag(SubtitleFontSizeCombo, _vm.SubtitleFontSize.ToString());
+            SubtitleTranslationSwitch.IsOn = _vm.EnableSubtitleTranslation;
+            SelectComboByTag(SubtitleTranslationModelCombo, _vm.SubtitleTranslationModel);
+            _vm.RefreshTranslationStatus();
+            SubtitleTranslationHint.Text = _vm.SubtitleTranslationStatus;
+            _vm.PropertyChanged -= OnSettingsVmPropertyChanged;
+            _vm.PropertyChanged += OnSettingsVmPropertyChanged;
             RefreshSkinSelection(_vm.ThemeSkin);
 
             _vm.AddFolderRequested -= OnAddFolderRequested;
@@ -306,6 +312,35 @@ public sealed partial class SettingsView : Page
         _vm.SubtitleLookupAutoPause = SubtitleAutoPauseSwitch.IsOn;
         _vm.Save();
     }
+
+    private void OnSettingsVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SettingsViewModel.SubtitleTranslationStatus) && SubtitleTranslationHint is not null)
+            SubtitleTranslationHint.Text = _vm.SubtitleTranslationStatus;
+        if (e.PropertyName == nameof(SettingsViewModel.EnableSubtitleTranslation) && SubtitleTranslationSwitch is not null
+            && SubtitleTranslationSwitch.IsOn != _vm.EnableSubtitleTranslation)
+        {
+            _isLoading = true;
+            SubtitleTranslationSwitch.IsOn = _vm.EnableSubtitleTranslation;
+            _isLoading = false;
+        }
+    }
+
+    private void OnSubtitleTranslationToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading || _vm is null) return;
+        _vm.EnableSubtitleTranslation = SubtitleTranslationSwitch.IsOn;
+        _vm.Save();
+    }
+
+    private void OnSubtitleTranslationModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || _vm is null || SubtitleTranslationModelCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        _vm.SubtitleTranslationModel = tag;
+        _vm.Save();
+    }
+
+    private void OnOpenModelsFolderClick(object sender, RoutedEventArgs e) => _vm?.OpenModelsFolder();
 
     private void OnSubtitleFontSizeChanged(object sender, SelectionChangedEventArgs e)
     {

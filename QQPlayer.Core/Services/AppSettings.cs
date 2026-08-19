@@ -52,6 +52,12 @@ public sealed class AppSettings
     /// <summary>Font size for interactive subtitles (DIPs).</summary>
     public int SubtitleFontSize { get; set; } = 44;
 
+    /// <summary>Translate English subtitle lines with a local GGUF model.</summary>
+    public bool EnableSubtitleTranslation { get; set; }
+
+    /// <summary>hy-mt2-1.8b | hy-mt2-7b | qwen3.5-4b</summary>
+    public string SubtitleTranslationModel { get; set; } = "hy-mt2-1.8b";
+
     public string JellyfinServerUrl { get; set; } = string.Empty;
     public string JellyfinUserName { get; set; } = string.Empty;
     public string JellyfinAccessToken { get; set; } = string.Empty;

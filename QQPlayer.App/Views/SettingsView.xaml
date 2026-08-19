@@ -420,6 +420,50 @@
 
                         <Border Height="1" Background="{StaticResource CardBorderBrush}" />
 
+                        <!-- English subtitle live translation -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="英文字幕实时翻译 (本地模型)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="用本机 GGUF 模型把英文字幕译成中文，显示在原文字幕下方。本地没有模型时会自动下载。" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="SubtitleTranslationSwitch"
+                                OnContent="开启"
+                                OffContent="关闭"
+                                Toggled="OnSubtitleTranslationToggled"
+                                VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="翻译模型" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="SubtitleTranslationHint" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"
+                                           Text="未安装的模型会在开启翻译后自动下载（Hugging Face / 镜像）。" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <ComboBox
+                                    x:Name="SubtitleTranslationModelCombo"
+                                    MinWidth="180"
+                                    SelectionChanged="OnSubtitleTranslationModelChanged">
+                                    <ComboBoxItem Content="Hy-MT2 1.8B" Tag="hy-mt2-1.8b" />
+                                    <ComboBoxItem Content="Hy-MT2 7B" Tag="hy-mt2-7b" />
+                                    <ComboBoxItem Content="Qwen3.5 4B" Tag="qwen3.5-4b" />
+                                </ComboBox>
+                                <Button Click="OnOpenModelsFolderClick" ToolTipService.ToolTip="打开模型文件夹" Padding="8,6" CornerRadius="{StaticResource DefaultCornerRadius}">
+                                    <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

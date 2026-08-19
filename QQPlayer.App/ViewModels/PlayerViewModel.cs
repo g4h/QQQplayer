@@ -17,7 +17,11 @@ public partial class PlayerViewModel : ObservableObject
     private readonly MediaLibraryService _library;
     private readonly DispatcherQueue _dispatcher;
     private readonly SettingsStore _settingsStore;
+    private readonly SubtitleTranslationService _translator;
+    private readonly SubtitleLookahead _lookahead;
     private CancellationTokenSource? _volCts;
+    private CancellationTokenSource? _translateCts;
+    private CancellationTokenSource? _prefetchCts;
     private DateTime _lastPositionUpdate;
 
     private QQPlayer.Data.Entities.MediaFile? _currentPlayingMedia;
@@ -112,6 +116,26 @@ public partial class PlayerViewModel : ObservableObject
     [ObservableProperty]
     private int subtitleFontSize = 44;
 
+    [ObservableProperty]
+    private bool isSubtitleTranslationEnabled;
+
+    [ObservableProperty]
+    private string subtitleTranslationModel = SubtitleLlmCatalog.DefaultModelId;
+
+    [ObservableProperty]
+    private string currentSubtitleTranslation = string.Empty;
+
+    [ObservableProperty]
+    private bool isSubtitleTranslationPending;
+
+    [ObservableProperty]
+    private string subtitleTranslationStatus = string.Empty;
+
+    public bool IsSubtitleOverlayActive =>
+        HasMedia && !IsFlashActive
+        && !string.IsNullOrWhiteSpace(CurrentSubtitleText)
+        && (IsSubtitleLookupEnabled || IsSubtitleTranslationEnabled);
+
     public void RefreshSkipSettings()
     {
         var settings = _settingsStore.Load();
@@ -125,7 +149,13 @@ public partial class PlayerViewModel : ObservableObject
         IsSubtitleLookupEnabled = settings.EnableSubtitleWordLookup;
         SubtitleLookupAutoPause = settings.SubtitleLookupAutoPause;
         SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 44;
-        _manager.SetSubtitleVisibility(!IsSubtitleLookupEnabled);
+        IsSubtitleTranslationEnabled = settings.EnableSubtitleTranslation;
+        SubtitleTranslationModel = string.IsNullOrWhiteSpace(settings.SubtitleTranslationModel)
+            ? SubtitleLlmCatalog.DefaultModelId
+            : settings.SubtitleTranslationModel;
+        ApplyNativeSubtitleVisibility();
+        NotifyOverlayActive();
+        _ = ApplyTranslationEngineAsync();
     }
 
     partial void OnSubtitleFontSizeChanged(int value)
@@ -135,6 +165,234 @@ public partial class PlayerViewModel : ObservableObject
         {
             settings.SubtitleFontSize = value;
             _settingsStore.Save(settings);
+        }
+    }
+
+    partial void OnCurrentSubtitleTextChanged(string value)
+    {
+        NotifyOverlayActive();
+        _ = TranslateCurrentSubtitleAsync(value);
+    }
+
+    partial void OnHasMediaChanged(bool value) => NotifyOverlayActive();
+    partial void OnIsFlashActiveChanged(bool value) => NotifyOverlayActive();
+    partial void OnIsSubtitleLookupEnabledChanged(bool value)
+    {
+        ApplyNativeSubtitleVisibility();
+        NotifyOverlayActive();
+    }
+    partial void OnIsSubtitleTranslationEnabledChanged(bool value)
+    {
+        ApplyNativeSubtitleVisibility();
+        NotifyOverlayActive();
+        PersistTranslationEnabled(value);
+        _ = ApplyTranslationEngineAsync();
+        _ = TranslateCurrentSubtitleAsync(CurrentSubtitleText);
+    }
+
+    private void PersistTranslationEnabled(bool value)
+    {
+        try
+        {
+            var settings = _settingsStore.Load();
+            if (settings.EnableSubtitleTranslation != value)
+            {
+                settings.EnableSubtitleTranslation = value;
+                _settingsStore.Save(settings);
+            }
+        }
+        catch { }
+        try
+        {
+            var settingsVm = App.Services.Resolve<SettingsViewModel>();
+            if (settingsVm.EnableSubtitleTranslation != value)
+                settingsVm.EnableSubtitleTranslation = value;
+        }
+        catch { }
+    }
+    partial void OnSubtitleTranslationModelChanged(string value)
+    {
+        _ = ApplyTranslationEngineAsync();
+        _ = TranslateCurrentSubtitleAsync(CurrentSubtitleText);
+    }
+
+    private void NotifyOverlayActive() => OnPropertyChanged(nameof(IsSubtitleOverlayActive));
+
+    private void ApplyNativeSubtitleVisibility() =>
+        _manager.SetSubtitleVisibility(!(IsSubtitleLookupEnabled || IsSubtitleTranslationEnabled));
+
+    private void DisableTranslationSetting()
+    {
+        IsSubtitleTranslationEnabled = false;
+        try
+        {
+            var settings = _settingsStore.Load();
+            settings.EnableSubtitleTranslation = false;
+            _settingsStore.Save(settings);
+        }
+        catch { }
+        try
+        {
+            var settingsVm = App.Services.Resolve<SettingsViewModel>();
+            settingsVm.EnableSubtitleTranslation = false;
+        }
+        catch { }
+        SubtitleTranslationStatus = _translator.Status;
+    }
+
+    private async Task ApplyTranslationEngineAsync()
+    {
+        if (!IsSubtitleTranslationEnabled)
+        {
+            _translateCts?.Cancel();
+            StopPrefetchLoop();
+            CurrentSubtitleTranslation = string.Empty;
+            IsSubtitleTranslationPending = false;
+            _translator.Unload();
+            _lookahead.Reset();
+            SubtitleTranslationStatus = _translator.Status;
+            return;
+        }
+
+        SubtitleTranslationStatus = "正在准备模型…";
+        try
+        {
+            await _translator.EnsureReadyAsync(SubtitleTranslationModel);
+        }
+        catch (OperationCanceledException)
+        {
+            DisableTranslationSetting();
+            return;
+        }
+        catch (Exception)
+        {
+            SubtitleTranslationStatus = "模型加载失败";
+            return;
+        }
+
+        if (_translator.LastPrepareCancelled || !_translator.IsModelReady)
+        {
+            if (_translator.LastPrepareCancelled)
+                DisableTranslationSetting();
+            SubtitleTranslationStatus = _translator.Status;
+            return;
+        }
+        SubtitleTranslationStatus = _translator.Status;
+        RestartPrefetchLoop();
+    }
+
+    private async Task TranslateCurrentSubtitleAsync(string? source)
+    {
+        if (!IsSubtitleTranslationEnabled || IsFlashActive)
+        {
+            _translateCts?.Cancel();
+            CurrentSubtitleTranslation = string.Empty;
+            IsSubtitleTranslationPending = false;
+            return;
+        }
+
+        if (!SubtitleTranslationService.ShouldTranslate(source, out _))
+        {
+            _translateCts?.Cancel();
+            CurrentSubtitleTranslation = string.Empty;
+            IsSubtitleTranslationPending = false;
+            EnsurePrefetchLoop();
+            return;
+        }
+
+        if (_translator.TryGetCached(source ?? string.Empty, SubtitleTranslationModel, out var cached))
+        {
+            CurrentSubtitleTranslation = cached;
+            IsSubtitleTranslationPending = false;
+            EnsurePrefetchLoop();
+            return;
+        }
+
+        _translateCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _translateCts = cts;
+        CurrentSubtitleTranslation = string.Empty;
+        IsSubtitleTranslationPending = true;
+        EnsurePrefetchLoop();
+        try
+        {
+            var translated = await _translator.TranslateAsync(source ?? string.Empty, SubtitleTranslationModel, cts.Token);
+            if (cts.IsCancellationRequested) return;
+            CurrentSubtitleTranslation = translated ?? string.Empty;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            if (!cts.IsCancellationRequested)
+                CurrentSubtitleTranslation = string.Empty;
+        }
+        finally
+        {
+            if (ReferenceEquals(_translateCts, cts))
+                IsSubtitleTranslationPending = false;
+        }
+    }
+
+    private void EnsurePrefetchLoop()
+    {
+        if (_prefetchCts is { IsCancellationRequested: false }) return;
+        RestartPrefetchLoop();
+    }
+
+    private void StopPrefetchLoop()
+    {
+        try { _prefetchCts?.Cancel(); } catch { }
+        _prefetchCts = null;
+    }
+
+    private void RestartPrefetchLoop()
+    {
+        StopPrefetchLoop();
+        if (!IsSubtitleTranslationEnabled || IsFlashActive) return;
+        var cts = new CancellationTokenSource();
+        _prefetchCts = cts;
+        _ = PrefetchLoopAsync(cts.Token);
+    }
+
+    private async Task PrefetchLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && !_translator.IsModelReady)
+                await Task.Delay(250, ct).ConfigureAwait(false);
+
+            while (!ct.IsCancellationRequested)
+            {
+                var media = _currentPlayingMedia;
+                if (media is null || string.IsNullOrWhiteSpace(media.Path) || !_translator.IsModelReady)
+                {
+                    await Task.Delay(400, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                var source = _manager.Player.GetSelectedSubtitleSource();
+                var upcoming = await _lookahead.CollectUpcomingAsync(
+                    media.Path,
+                    source.Sid,
+                    source.ExternalFile,
+                    Position,
+                    CurrentSubtitleText,
+                    6,
+                    ct).ConfigureAwait(false);
+
+                if (upcoming.Count > 0)
+                    await _translator.PrefetchAsync(upcoming, SubtitleTranslationModel, ct).ConfigureAwait(false);
+
+                await Task.Delay(upcoming.Count == 0 ? 1600 : 1800, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
         }
     }
 
@@ -162,7 +420,8 @@ public partial class PlayerViewModel : ObservableObject
     public ObservableCollection<MediaTrack> SubtitleTracks { get; } = new();
 
     public PlayerViewModel(PlaybackManager manager, PlaybackQueueService queue, FlashPlaybackEngine flashEngine,
-        MediaLibraryService library, DispatcherQueue dispatcher, SettingsStore settingsStore)
+        MediaLibraryService library, DispatcherQueue dispatcher, SettingsStore settingsStore,
+        SubtitleTranslationService translator, SubtitleLookahead lookahead)
     {
         _manager = manager;
         _queue = queue;
@@ -170,6 +429,10 @@ public partial class PlayerViewModel : ObservableObject
         _library = library;
         _dispatcher = dispatcher;
         _settingsStore = settingsStore;
+        _translator = translator;
+        _lookahead = lookahead;
+        _translator.StatusChanged += () => _dispatcher.TryEnqueue(() =>
+            SubtitleTranslationStatus = _translator.Status);
         HasNvidiaGpu = GpuInfo.HasNvidiaGpu();
         var loadedSettings = settingsStore.Load();
         Volume = loadedSettings.Volume;
@@ -204,7 +467,10 @@ public partial class PlayerViewModel : ObservableObject
             Position = p;
         });
         _manager.DurationChanged += d => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) Duration = d; });
-        _manager.SubtitleTextChanged += text => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) CurrentSubtitleText = text; });
+        _manager.SubtitleTextChanged += text => _dispatcher.TryEnqueue(() =>
+        {
+            if (!IsFlashActive) CurrentSubtitleText = text ?? string.Empty;
+        });
         _manager.PauseChanged += paused => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) IsPlaying = !paused; });
         _manager.MediaLoaded += (media, start) =>
         {
@@ -220,7 +486,10 @@ public partial class PlayerViewModel : ObservableObject
                 HasError = false;
                 ErrorMessage = string.Empty;
                 CurrentSubtitleText = string.Empty;
+                CurrentSubtitleTranslation = string.Empty;
             });
+            _lookahead.Reset();
+            RestartPrefetchLoop();
             _ = RefreshAdjacentAsync(media);
         };
         _manager.PlaybackEnded += (endedMedia, reason) => _dispatcher.TryEnqueue(() =>
@@ -236,6 +505,8 @@ public partial class PlayerViewModel : ObservableObject
                 CurrentTitle = null;
                 CanPlayPrevious = false;
                 CanPlayNext = false;
+                StopPrefetchLoop();
+                _lookahead.Reset();
             }
             else if (reason == PlaybackEndedReason.Failed)
             {
@@ -262,6 +533,7 @@ public partial class PlayerViewModel : ObservableObject
             IsLoading = false;
             HasError = false;
             RefreshTracks();
+            RestartPrefetchLoop();
         });
 
         // Flash Engine events
@@ -289,6 +561,7 @@ public partial class PlayerViewModel : ObservableObject
                 HasError = false;
                 ErrorMessage = string.Empty;
             });
+            StopPrefetchLoop();
             _ = RefreshAdjacentAsync(media);
         };
         _flashEngine.PlaybackEnded += (endedMedia, reason) => _dispatcher.TryEnqueue(() =>
@@ -421,7 +694,13 @@ public partial class PlayerViewModel : ObservableObject
     private void SelectAudio(int id) => _manager.Player.SetAudioTrack(id);
 
     [RelayCommand]
-    private void SelectSubtitle(int id) => _manager.Player.SetSubtitleTrack(id <= 0 ? null : id);
+    private void SelectSubtitle(int id)
+    {
+        _manager.Player.SetSubtitleTrack(id <= 0 ? null : id);
+        _lookahead.Reset();
+        RestartPrefetchLoop();
+        _ = TranslateCurrentSubtitleAsync(CurrentSubtitleText);
+    }
 
     partial void OnVolumeChanged(double value)
     {

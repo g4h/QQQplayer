@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using Windows.Foundation;
 using WinRT.Interop;
@@ -23,12 +24,9 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
     private const int SW_SHOWNOACTIVATE = 4;
     private const int SW_HIDE = 0;
 
-    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-
     private readonly IntPtr _hwnd;
     private readonly PlayerWordCardOverlayWindow _wordCardWindow;
     private bool _isVisible;
-    private bool _topmost;
     private PlayerViewModel? _vm;
 
     private int _videoScreenX, _videoScreenY, _videoPixelW, _videoPixelH;
@@ -45,11 +43,16 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         {
             presenter.SetBorderAndTitleBar(false, false);
             presenter.IsResizable = false;
-            presenter.IsAlwaysOnTop = true;
+            presenter.IsAlwaysOnTop = false;
         }
 
         _ = SetWindowLongPtr(_hwnd, GWL_STYLE, (IntPtr)unchecked((int)(WS_POPUP | WS_CLIPSIBLINGS)));
         _ = SetWindowLongPtr(_hwnd, GWL_EXSTYLE, (IntPtr)unchecked((int)(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)));
+        OverlayZOrder.ClearTopmost(_hwnd);
+
+        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+        try { _ = DwmExtendFrameIntoClientArea(_hwnd, ref margins); } catch { }
+        try { SystemBackdrop = new ClearWindowBackdrop(); } catch { }
 
         _wordCardWindow = new PlayerWordCardOverlayWindow();
         _wordCardWindow.LeaveExpired += OnWordCardLeaveExpired;
@@ -58,7 +61,7 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         SubtitleControl.WordHoverEnded += OnWordHoverEnded;
         SubtitleControl.DesiredSizeChanged += OnSubtitleDesiredSizeChanged;
 
-        SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 400, 50, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+        SetWindowPos(_hwnd, OverlayZOrder.Top, -32000, -32000, 400, 50, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
 
     public void SetOwner(IntPtr ownerHwnd)
@@ -70,10 +73,7 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         }
     }
 
-    public void SetTopmost(bool topmost)
-    {
-        _topmost = topmost;
-    }
+    public void SetTopmost(bool topmost) => OverlayZOrder.ClearTopmost(_hwnd);
 
     public void Initialize(PlayerViewModel vm)
     {
@@ -94,8 +94,12 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         switch (e.PropertyName)
         {
             case nameof(PlayerViewModel.CurrentSubtitleText):
+            case nameof(PlayerViewModel.CurrentSubtitleTranslation):
+            case nameof(PlayerViewModel.IsSubtitleTranslationPending):
             case nameof(PlayerViewModel.SubtitleFontSize):
             case nameof(PlayerViewModel.IsSubtitleLookupEnabled):
+            case nameof(PlayerViewModel.IsSubtitleTranslationEnabled):
+            case nameof(PlayerViewModel.IsSubtitleOverlayActive):
             case nameof(PlayerViewModel.SubtitleLookupAutoPause):
             case nameof(PlayerViewModel.HasMedia):
             case nameof(PlayerViewModel.IsFlashActive):
@@ -111,8 +115,10 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         SubtitleControl.SubtitleFontSize = _vm.SubtitleFontSize;
         SubtitleControl.IsLookupEnabled = _vm.IsSubtitleLookupEnabled;
         SubtitleControl.AutoPauseOnHover = _vm.SubtitleLookupAutoPause;
+        SubtitleControl.TranslationText = _vm.IsSubtitleTranslationEnabled ? _vm.CurrentSubtitleTranslation : string.Empty;
+        SubtitleControl.IsTranslationPending = _vm.IsSubtitleTranslationEnabled && _vm.IsSubtitleTranslationPending;
 
-        if (string.IsNullOrWhiteSpace(_vm.CurrentSubtitleText) || !_vm.IsSubtitleLookupEnabled || !_vm.HasMedia || _vm.IsFlashActive)
+        if (!_vm.IsSubtitleOverlayActive)
         {
             HideOverlay();
         }
@@ -124,7 +130,7 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
 
     private void OnSubtitleDesiredSizeChanged(Size desiredSize)
     {
-        if (string.IsNullOrWhiteSpace(_vm?.CurrentSubtitleText) || _vm?.IsSubtitleLookupEnabled != true || _vm?.HasMedia != true || _vm?.IsFlashActive == true)
+        if (_vm?.IsSubtitleOverlayActive != true)
         {
             HideOverlay();
             return;
@@ -141,7 +147,7 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         _scale = scale > 0 ? scale : 1.0;
         _bottomMargin = bottomMargin;
 
-        if (_isVisible && _vm?.HasMedia == true && !string.IsNullOrWhiteSpace(_vm?.CurrentSubtitleText))
+        if (_isVisible && _vm?.IsSubtitleOverlayActive == true)
         {
             RepositionSubtitlePill();
         }
@@ -150,7 +156,7 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
     private void RepositionSubtitlePill()
     {
         if (_hwnd == IntPtr.Zero || _videoPixelW <= 0 || _videoPixelH <= 0) return;
-        if (_vm is null || string.IsNullOrWhiteSpace(_vm.CurrentSubtitleText) || !_vm.IsSubtitleLookupEnabled || !_vm.HasMedia || _vm.IsFlashActive)
+        if (_vm is null || !_vm.IsSubtitleOverlayActive)
         {
             HideOverlay();
             return;
@@ -172,9 +178,10 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         _lastY = pillScreenY;
         _lastW = pillPixelW;
         _lastH = pillPixelH;
+        var already = _isVisible;
         _isVisible = true;
-
-        SetWindowPos(_hwnd, HWND_TOPMOST, pillScreenX, pillScreenY, pillPixelW, pillPixelH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        var (after, flags) = OverlayZOrder.Place(already, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(_hwnd, after, pillScreenX, pillScreenY, pillPixelW, pillPixelH, flags);
     }
 
     private void OnWordHoverStarted(string word, FrameworkElement target)
@@ -216,7 +223,7 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
     public void ShowOverlay()
     {
         if (_hwnd == IntPtr.Zero) return;
-        if (_vm is null || string.IsNullOrWhiteSpace(_vm.CurrentSubtitleText) || !_vm.IsSubtitleLookupEnabled || !_vm.HasMedia || _vm.IsFlashActive)
+        if (_vm is null || !_vm.IsSubtitleOverlayActive)
         {
             HideOverlay();
             return;
@@ -248,4 +255,16 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MARGINS
+    {
+        public int cxLeftWidth;
+        public int cxRightWidth;
+        public int cyTopHeight;
+        public int cyBottomHeight;
+    }
 }

@@ -254,20 +254,29 @@ public sealed class MpvInstance : IDisposable
         {
             foreach (var id in _observations.Keys.ToList())
             {
-                var err = MpvNative.mpv_unobserve_property(h, id);
-                if (err < 0) _logger?.LogWarning("mpv unobserve {Id} failed: {Error}", id, MpvNative.ErrorString(err));
+                try
+                {
+                    var err = MpvNative.mpv_unobserve_property(h, id);
+                    if (err < 0) _logger?.LogWarning("mpv unobserve {Id} failed: {Error}", id, MpvNative.ErrorString(err));
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogDebug(ex, "mpv unobserve {Id} threw during dispose", id);
+                }
             }
             _observations.Clear();
         }
 
-        MpvNative.mpv_wakeup(h);
+        try { MpvNative.mpv_wakeup(h); } catch { }
         var thread = _eventThread;
-        if (thread is not null && thread.IsAlive && !thread.Join(TimeSpan.FromSeconds(5)))
-        {
-            throw new TimeoutException("mpv event pump did not stop; native handle was left alive to avoid use-after-free");
-        }
+        _eventThread = null;
+        if (thread is not null && thread.IsAlive && !thread.Join(TimeSpan.FromMilliseconds(1500)))
+            _logger?.LogWarning("mpv event pump did not stop in time; destroying handle anyway");
 
         if (Interlocked.CompareExchange(ref _handle, IntPtr.Zero, h) == h)
-            MpvNative.mpv_terminate_destroy(h);
+        {
+            try { MpvNative.mpv_terminate_destroy(h); }
+            catch (Exception ex) { _logger?.LogWarning(ex, "mpv_terminate_destroy failed"); }
+        }
     }
 }

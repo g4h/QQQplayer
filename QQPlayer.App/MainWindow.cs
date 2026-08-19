@@ -664,6 +664,8 @@ public sealed partial class MainWindow : Window
             vm.Position = startPosition;
             vm.HasMedia = true;
             NavigateToPlayer();
+            if (ContentFrame.Content is PlayerView flashPage)
+                await flashPage.EnsureFlashEngineAsync();
             await flashEngine.StartPlaybackAsync(media, startPosition);
             return;
         }
@@ -686,19 +688,8 @@ public sealed partial class MainWindow : Window
             if (!File.Exists(path) || !MediaFilePolicy.IsSupportedFile(path)) return;
             var library = App.Services.Resolve<MediaLibraryService>();
             var manager = App.Services.Resolve<PlaybackManager>();
-            var media = await library.GetMediaByPathAsync(path);
-            if (media is null)
-            {
-                media = new MediaFile
-                {
-                    Id = 0,
-                    Path = path,
-                    FileName = System.IO.Path.GetFileName(path),
-                    Ext = System.IO.Path.GetExtension(path)
-                };
-                await PlayMediaAsync(media, 0);
-                return;
-            }
+            var media = await library.GetOrCreateMediaByPathAsync(path);
+            if (media is null) return;
             var resume = await manager.GetResumePointAsync(media);
             await PlayMediaAsync(media, resume ?? 0);
         }

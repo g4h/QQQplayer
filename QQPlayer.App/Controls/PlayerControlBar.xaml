@@ -6,6 +6,41 @@
     RequestedTheme="Dark"
     HorizontalAlignment="Stretch">
 
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F2141824" />
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#40FFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundPointerOver" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundPressed" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundDisabled" Color="#66FFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutItemBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#2E3A52" />
+        <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#3D4D6B" />
+        <SolidColorBrush x:Key="MenuFlyoutSubItemForeground" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundPointerOver" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundPressed" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundDisabled" Color="#66FFFFFF" />
+        <SolidColorBrush x:Key="MenuFlyoutSubItemBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#2E3A52" />
+        <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPressed" Color="#3D4D6B" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemForeground" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemForegroundPointerOver" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemForegroundPressed" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemForegroundDisabled" Color="#66FFFFFF" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemCheckGlyphForeground" Color="#FF818CF8" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemCheckGlyphForegroundPointerOver" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemCheckGlyphForegroundPressed" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemBackgroundPointerOver" Color="#2E3A52" />
+        <SolidColorBrush x:Key="ToggleMenuFlyoutItemBackgroundPressed" Color="#3D4D6B" />
+        <SolidColorBrush x:Key="MenuFlyoutSeparatorBackground" Color="#26FFFFFF" />
+
+        <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource OverlayMenuFlyoutPresenterStyle}" />
+        <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource OverlayMenuFlyoutItemStyle}" />
+        <Style TargetType="ToggleMenuFlyoutItem" BasedOn="{StaticResource OverlayToggleMenuFlyoutItemStyle}" />
+        <Style TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource OverlayMenuFlyoutSubItemStyle}" />
+    </UserControl.Resources>
+
     <Border
         Background="#F212151E"
         CornerRadius="{StaticResource OverlayCornerRadius}"
@@ -103,7 +138,7 @@
                     <!-- Audio Tracks -->
                     <Button x:Name="AudioButton" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AutomationProperties.Name="音轨选择" ToolTipService.ToolTip="音轨选择">
                         <Button.Flyout>
-                            <MenuFlyout x:Name="AudioFlyout" />
+                            <MenuFlyout x:Name="AudioFlyout" MenuFlyoutPresenterStyle="{StaticResource OverlayMenuFlyoutPresenterStyle}" />
                         </Button.Flyout>
                         <FontIcon Glyph="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="White" />
                     </Button>
@@ -111,7 +146,7 @@
                     <!-- Subtitles -->
                     <Button x:Name="SubButton" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AutomationProperties.Name="字幕选择" ToolTipService.ToolTip="字幕选择">
                         <Button.Flyout>
-                            <MenuFlyout x:Name="SubFlyout" />
+                            <MenuFlyout x:Name="SubFlyout" MenuFlyoutPresenterStyle="{StaticResource OverlayMenuFlyoutPresenterStyle}" Opening="OnSubFlyoutOpening" />
                         </Button.Flyout>
                         <FontIcon Glyph="&#xED1E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="White" />
                     </Button>
@@ -119,53 +154,37 @@
                     <!-- Playback Speed -->
                     <Button x:Name="SpeedButton" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AutomationProperties.Name="播放速度" ToolTipService.ToolTip="播放速度">
                         <Button.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem Text="0.5×" Click="OnSpeedClick" Tag="0.5" />
-                                <MenuFlyoutItem Text="0.75×" Click="OnSpeedClick" Tag="0.75" />
-                                <MenuFlyoutItem Text="1.0× (正常)" Click="OnSpeedClick" Tag="1.0" />
-                                <MenuFlyoutItem Text="1.25×" Click="OnSpeedClick" Tag="1.25" />
-                                <MenuFlyoutItem Text="1.5×" Click="OnSpeedClick" Tag="1.5" />
-                                <MenuFlyoutItem Text="2.0×" Click="OnSpeedClick" Tag="2.0" />
+                            <MenuFlyout x:Name="SpeedFlyout" MenuFlyoutPresenterStyle="{StaticResource OverlayMenuFlyoutPresenterStyle}" Opening="OnSpeedFlyoutOpening">
+                                <MenuFlyoutItem Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="0.5×" Click="OnSpeedClick" Tag="0.5" />
+                                <MenuFlyoutItem Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="0.75×" Click="OnSpeedClick" Tag="0.75" />
+                                <MenuFlyoutItem Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="1.0× (正常)" Click="OnSpeedClick" Tag="1.0" />
+                                <MenuFlyoutItem Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="1.25×" Click="OnSpeedClick" Tag="1.25" />
+                                <MenuFlyoutItem Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="1.5×" Click="OnSpeedClick" Tag="1.5" />
+                                <MenuFlyoutItem Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="2.0×" Click="OnSpeedClick" Tag="2.0" />
                             </MenuFlyout>
                         </Button.Flyout>
                         <FontIcon Glyph="&#xE823;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="White" />
                     </Button>
 
-                    <!-- Enhance Flyout -->
+                    <!-- Enhance: MenuFlyout so it is not clipped by the short overlay HWND. -->
                     <Button x:Name="EnhanceButton" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AutomationProperties.Name="画面增强" ToolTipService.ToolTip="画面增强 (超分 / 插帧)">
                         <Button.Flyout>
-                            <Flyout Placement="Top">
-                                <StackPanel Width="280" Spacing="14" Padding="4" RequestedTheme="Dark">
-                                    <TextBlock Text="画面增强设置" FontWeight="SemiBold" FontSize="14" Foreground="White" />
-                                    <ToggleSwitch
-                                        x:Name="FlyoutUpscaleSwitch"
-                                        Header="RTX 超分辨率 (VSR)"
-                                        OnContent="开 (AI 增强)" OffContent="关"
-                                        Toggled="OnFlyoutUpscaleToggled" />
-                                    <ToggleSwitch
-                                        x:Name="FlyoutHdrSwitch"
-                                        Header="RTX Video HDR"
-                                        OnContent="开 (SDR→HDR10)" OffContent="关"
-                                        Toggled="OnFlyoutHdrToggled" />
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="运动插帧 (mpv)" FontWeight="SemiBold" FontSize="12" Foreground="#FFA1A1AA" />
-                                        <ComboBox x:Name="FlyoutInterpCombo" HorizontalAlignment="Stretch" SelectionChanged="OnFlyoutInterpChanged">
-                                            <ComboBoxItem Content="关闭" Tag="0" />
-                                            <ComboBoxItem Content="标准 (60fps)" Tag="1" />
-                                            <ComboBoxItem Content="流畅 (高刷新)" Tag="2" />
-                                        </ComboBox>
-                                    </StackPanel>
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="硬件解码模式" FontWeight="SemiBold" FontSize="12" Foreground="#FFA1A1AA" />
-                                        <ComboBox x:Name="FlyoutDecodeCombo" HorizontalAlignment="Stretch" SelectionChanged="OnFlyoutDecodeChanged">
-                                            <ComboBoxItem Content="自动 (NVDEC→D3D11VA→软解)" Tag="0" />
-                                            <ComboBoxItem Content="NVDEC (NVIDIA)" Tag="1" />
-                                            <ComboBoxItem Content="D3D11VA" Tag="2" />
-                                            <ComboBoxItem Content="纯软件解码" Tag="3" />
-                                        </ComboBox>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Flyout>
+                            <MenuFlyout x:Name="EnhanceFlyout" Placement="Top" MenuFlyoutPresenterStyle="{StaticResource OverlayMenuFlyoutPresenterStyle}" Opening="OnEnhanceFlyoutOpening">
+                                <ToggleMenuFlyoutItem x:Name="EnhanceUpscaleItem" Style="{StaticResource OverlayToggleMenuFlyoutItemStyle}" Text="RTX 超分辨率 (VSR)" Click="OnEnhanceUpscaleClick" />
+                                <ToggleMenuFlyoutItem x:Name="EnhanceHdrItem" Style="{StaticResource OverlayToggleMenuFlyoutItemStyle}" Text="RTX Video HDR" Click="OnEnhanceHdrClick" />
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutSubItem x:Name="EnhanceInterpMenu" Style="{StaticResource OverlayMenuFlyoutSubItemStyle}" Text="运动插帧">
+                                    <MenuFlyoutItem x:Name="InterpOffItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="关闭" Tag="0" Click="OnEnhanceInterpClick" />
+                                    <MenuFlyoutItem x:Name="Interp60Item" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="标准 (60fps)" Tag="1" Click="OnEnhanceInterpClick" />
+                                    <MenuFlyoutItem x:Name="InterpHighItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="流畅 (高刷新)" Tag="2" Click="OnEnhanceInterpClick" />
+                                </MenuFlyoutSubItem>
+                                <MenuFlyoutSubItem x:Name="EnhanceDecodeMenu" Style="{StaticResource OverlayMenuFlyoutSubItemStyle}" Text="硬件解码">
+                                    <MenuFlyoutItem x:Name="DecodeAutoItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="自动 (NVDEC→D3D11VA→软解)" Tag="0" Click="OnEnhanceDecodeClick" />
+                                    <MenuFlyoutItem x:Name="DecodeNvdecItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="NVDEC (NVIDIA)" Tag="1" Click="OnEnhanceDecodeClick" />
+                                    <MenuFlyoutItem x:Name="DecodeD3d11Item" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="D3D11VA" Tag="2" Click="OnEnhanceDecodeClick" />
+                                    <MenuFlyoutItem x:Name="DecodeSoftwareItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="纯软件解码" Tag="3" Click="OnEnhanceDecodeClick" />
+                                </MenuFlyoutSubItem>
+                            </MenuFlyout>
                         </Button.Flyout>
                         <FontIcon Glyph="&#xE950;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="White" />
                     </Button>

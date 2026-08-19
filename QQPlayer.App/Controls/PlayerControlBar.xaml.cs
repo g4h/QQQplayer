@@ -81,6 +81,9 @@ public sealed partial class PlayerControlBar : UserControl
             case nameof(PlayerViewModel.IsFlashActive):
                 SyncFlashMode();
                 break;
+            case nameof(PlayerViewModel.SubtitleFontSize):
+                RebuildTrackMenus();
+                break;
         }
     }
 
@@ -135,12 +138,29 @@ public sealed partial class PlayerControlBar : UserControl
     {
         if (_vm is null) return;
         _enhancingSyncing = true;
-        FlyoutUpscaleSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
-        FlyoutHdrSwitch.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
-        FlyoutUpscaleSwitch.IsOn = _vm.IsUpscaleEnabled;
-        FlyoutHdrSwitch.IsOn = _vm.IsHdrEnabled;
-        FlyoutInterpCombo.SelectedIndex = Math.Clamp(_vm.InterpolationLevel, 0, 2);
-        FlyoutDecodeCombo.SelectedIndex = Math.Clamp(_vm.DecodeModeIndex, 0, 3);
+        if (EnhanceUpscaleItem is not null)
+        {
+            EnhanceUpscaleItem.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+            EnhanceUpscaleItem.IsChecked = _vm.IsUpscaleEnabled;
+        }
+        if (EnhanceHdrItem is not null)
+        {
+            EnhanceHdrItem.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+            EnhanceHdrItem.IsChecked = _vm.IsHdrEnabled;
+        }
+        if (InterpOffItem is not null && Interp60Item is not null && InterpHighItem is not null)
+        {
+            InterpOffItem.Text = _vm.InterpolationLevel == 0 ? "✓ 关闭" : "关闭";
+            Interp60Item.Text = _vm.InterpolationLevel == 1 ? "✓ 标准 (60fps)" : "标准 (60fps)";
+            InterpHighItem.Text = _vm.InterpolationLevel == 2 ? "✓ 流畅 (高刷新)" : "流畅 (高刷新)";
+        }
+        if (DecodeAutoItem is not null && DecodeNvdecItem is not null && DecodeD3d11Item is not null && DecodeSoftwareItem is not null)
+        {
+            DecodeAutoItem.Text = _vm.DecodeModeIndex == 0 ? "✓ 自动 (NVDEC→D3D11VA→软解)" : "自动 (NVDEC→D3D11VA→软解)";
+            DecodeNvdecItem.Text = _vm.DecodeModeIndex == 1 ? "✓ NVDEC (NVIDIA)" : "NVDEC (NVIDIA)";
+            DecodeD3d11Item.Text = _vm.DecodeModeIndex == 2 ? "✓ D3D11VA" : "D3D11VA";
+            DecodeSoftwareItem.Text = _vm.DecodeModeIndex == 3 ? "✓ 纯软件解码" : "纯软件解码";
+        }
         _enhancingSyncing = false;
     }
 
@@ -150,13 +170,14 @@ public sealed partial class PlayerControlBar : UserControl
         AudioFlyout.Items.Clear();
         if (_vm.AudioTracks.Count == 0)
         {
-            AudioFlyout.Items.Add(new MenuFlyoutItem { Text = "无可用音轨", IsEnabled = false });
+            AudioFlyout.Items.Add(CreateOverlayMenuItem("无可用音轨", enabled: false));
         }
         else
         {
             foreach (var track in _vm.AudioTracks)
             {
-                var item = new MenuFlyoutItem { Text = track.Selected ? "✓ " + track.Label : track.Label, Tag = track.Id };
+                var item = CreateOverlayMenuItem(track.Selected ? "✓ " + track.Label : track.Label);
+                item.Tag = track.Id;
                 item.Click += OnAudioClick;
                 AudioFlyout.Items.Add(item);
             }
@@ -164,18 +185,31 @@ public sealed partial class PlayerControlBar : UserControl
 
         SubFlyout.Items.Clear();
         var subtitleSelected = _vm.SubtitleTracks.Any(x => x.Selected);
-        var off = new MenuFlyoutItem { Text = subtitleSelected ? "关闭字幕" : "✓ 关闭字幕", Tag = 0 };
+        var off = CreateOverlayMenuItem(subtitleSelected ? "关闭字幕" : "✓ 关闭字幕");
+        off.Tag = 0;
         off.Click += OnSubClick;
         SubFlyout.Items.Add(off);
         foreach (var track in _vm.SubtitleTracks)
         {
-            var item = new MenuFlyoutItem { Text = track.Selected ? "✓ " + track.Label : track.Label, Tag = track.Id };
+            var item = CreateOverlayMenuItem(track.Selected ? "✓ " + track.Label : track.Label);
+            item.Tag = track.Id;
             item.Click += OnSubClick;
             SubFlyout.Items.Add(item);
         }
 
         SubFlyout.Items.Add(new MenuFlyoutSeparator());
+        var aiToggle = new ToggleMenuFlyoutItem
+        {
+            Text = "AI 翻译字幕",
+            IsChecked = _vm.IsSubtitleTranslationEnabled
+        };
+        ApplyOverlayStyle(aiToggle, "OverlayToggleMenuFlyoutItemStyle");
+        aiToggle.Click += OnAiTranslateToggleClick;
+        SubFlyout.Items.Add(aiToggle);
+
+        SubFlyout.Items.Add(new MenuFlyoutSeparator());
         var sizeMenu = new MenuFlyoutSubItem { Text = "字幕字号" };
+        ApplyOverlayStyle(sizeMenu, "OverlayMenuFlyoutSubItemStyle");
         int[] fontSizes = [28, 36, 44, 52, 60, 72, 88];
         string[] sizeLabels = ["28px (小)", "36px (较小)", "44px (标准)", "52px (中)", "60px (大)", "72px (特大)", "88px (超大)"];
         for (var i = 0; i < fontSizes.Length; i++)
@@ -183,7 +217,8 @@ public sealed partial class PlayerControlBar : UserControl
             var size = fontSizes[i];
             var label = sizeLabels[i];
             var isCurrent = _vm.SubtitleFontSize == size || (_vm.SubtitleFontSize <= 0 && size == 44);
-            var item = new MenuFlyoutItem { Text = isCurrent ? "✓ " + label : label, Tag = size };
+            var item = CreateOverlayMenuItem(isCurrent ? "✓ " + label : label);
+            item.Tag = size;
             item.Click += (s, e) =>
             {
                 if (s is MenuFlyoutItem { Tag: int newSize })
@@ -195,6 +230,27 @@ public sealed partial class PlayerControlBar : UserControl
             sizeMenu.Items.Add(item);
         }
         SubFlyout.Items.Add(sizeMenu);
+    }
+
+    private static MenuFlyoutItem CreateOverlayMenuItem(string text, bool enabled = true)
+    {
+        var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+        ApplyOverlayStyle(item, "OverlayMenuFlyoutItemStyle");
+        return item;
+    }
+
+    private static void ApplyOverlayStyle(FrameworkElement element, string key)
+    {
+        if (Application.Current.Resources.TryGetValue(key, out var style) && style is Style s)
+            element.Style = s;
+        element.RequestedTheme = ElementTheme.Dark;
+        if (element is Control control)
+        {
+            if (Application.Current.Resources.TryGetValue("PlayerOverlayFlyoutTextPrimaryBrush", out var brush) && brush is Microsoft.UI.Xaml.Media.Brush b)
+                control.Foreground = b;
+            else
+                control.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
+        }
     }
 
     private static string FormatTime(double seconds)
@@ -257,36 +313,67 @@ public sealed partial class PlayerControlBar : UserControl
             _vm.SelectSubtitleCommand.Execute(id);
     }
 
+    private void OnSubFlyoutOpening(object sender, object e) => RebuildTrackMenus();
+
+    private void OnAiTranslateToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null || sender is not ToggleMenuFlyoutItem item) return;
+        _vm.IsSubtitleTranslationEnabled = item.IsChecked;
+    }
+
     private void OnFullscreenClick(object sender, RoutedEventArgs e) => _vm.ToggleFullscreenCommand.Execute(null);
+
+    private void OnSpeedFlyoutOpening(object sender, object e) => SyncSpeedMenu();
+
+    private void SyncSpeedMenu()
+    {
+        if (_vm is null || SpeedFlyout is null) return;
+        foreach (var itemBase in SpeedFlyout.Items)
+        {
+            if (itemBase is MenuFlyoutItem item && item.Tag is string tag && double.TryParse(tag, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s))
+            {
+                var isCurrent = Math.Abs(_vm.Speed - s) < 0.01;
+                var baseLabel = tag == "1.0" ? "1.0× (正常)" : $"{tag}×";
+                item.Text = isCurrent ? "✓ " + baseLabel : baseLabel;
+            }
+        }
+    }
 
     private void OnSpeedClick(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string tag })
+        {
             _vm.Speed = double.Parse(tag, System.Globalization.CultureInfo.InvariantCulture);
+            SyncSpeedMenu();
+        }
     }
 
-    private void OnFlyoutUpscaleToggled(object sender, RoutedEventArgs e)
+    private void OnEnhanceFlyoutOpening(object sender, object e) => SyncEnhanceControls();
+
+    private void OnEnhanceUpscaleClick(object sender, RoutedEventArgs e)
     {
         if (_enhancingSyncing || _vm is null) return;
-        _vm.IsUpscaleEnabled = FlyoutUpscaleSwitch.IsOn;
+        _vm.IsUpscaleEnabled = EnhanceUpscaleItem.IsChecked;
     }
 
-    private void OnFlyoutHdrToggled(object sender, RoutedEventArgs e)
+    private void OnEnhanceHdrClick(object sender, RoutedEventArgs e)
     {
         if (_enhancingSyncing || _vm is null) return;
-        _vm.IsHdrEnabled = FlyoutHdrSwitch.IsOn;
+        _vm.IsHdrEnabled = EnhanceHdrItem.IsChecked;
     }
 
-    private void OnFlyoutInterpChanged(object sender, SelectionChangedEventArgs e)
+    private void OnEnhanceInterpClick(object sender, RoutedEventArgs e)
     {
-        if (_enhancingSyncing || _vm is null || FlyoutInterpCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        if (_vm is null || sender is not MenuFlyoutItem { Tag: string tag }) return;
         _vm.InterpolationLevel = int.Parse(tag);
+        SyncEnhanceControls();
     }
 
-    private void OnFlyoutDecodeChanged(object sender, SelectionChangedEventArgs e)
+    private void OnEnhanceDecodeClick(object sender, RoutedEventArgs e)
     {
-        if (_enhancingSyncing || _vm is null || FlyoutDecodeCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        if (_vm is null || sender is not MenuFlyoutItem { Tag: string tag }) return;
         _vm.DecodeModeIndex = int.Parse(tag);
+        SyncEnhanceControls();
     }
 }
 

@@ -234,56 +234,63 @@
             </GridView>
         </StackPanel>
 
-        <!-- Main Content Area (Directories + Videos) -->
-        <ScrollViewer
+        <!-- Main Content Area (Directories + Videos). GridView/ListView virtualize; do not wrap in ScrollViewer. -->
+        <Grid
             Grid.Row="4"
             x:Name="LibraryScroller"
-            HorizontalScrollMode="Disabled"
-            HorizontalScrollBarVisibility="Disabled"
-            VerticalScrollBarVisibility="Auto"
-            VerticalScrollMode="Auto">
-            <StackPanel Spacing="22" Padding="0,4,0,32">
-                <!-- Subdirectories -->
-                <ItemsRepeater x:Name="DirList">
-                    <ItemsRepeater.Layout>
-                        <UniformGridLayout
-                            MinItemWidth="240"
-                            MinItemHeight="90"
-                            MinColumnSpacing="14"
-                            MinRowSpacing="14"
-                            ItemsStretch="Fill"
-                            ItemsJustification="Start" />
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:DirectoryEntry">
-                            <Button
-                                Click="OnDirectoryButtonClick"
-                                Tag="{x:Bind FullPath}"
-                                MinWidth="240"
-                                MaxWidth="360"
-                                MinHeight="90"
-                                Padding="14,10"
-                                Background="{StaticResource CardBackgroundBrush}"
-                                BorderBrush="{StaticResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="{StaticResource CardCornerRadius}"
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Stretch"
-                                Opacity="{x:Bind TileOpacity}">
-                                <Button.ContextFlyout>
-                                    <MenuFlyout Opening="OnFolderMenuOpening">
-                                        <MenuFlyoutItem Text="隐藏目录" Click="OnHideFolderClick">
-                                            <MenuFlyoutItem.Icon>
-                                                <FontIcon Glyph="&#xED1A;" FontFamily="Segoe Fluent Icons" />
-                                            </MenuFlyoutItem.Icon>
-                                        </MenuFlyoutItem>
-                                        <MenuFlyoutItem Text="删除目录索引" Click="OnDeleteFolderClick">
-                                            <MenuFlyoutItem.Icon>
-                                                <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" />
-                                            </MenuFlyoutItem.Icon>
-                                        </MenuFlyoutItem>
-                                    </MenuFlyout>
-                                </Button.ContextFlyout>
+            Padding="0,4,0,8"
+            RowSpacing="16">
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="LibraryDirsRow" Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <GridView
+                x:Name="DirList"
+                SelectionMode="None"
+                IsItemClickEnabled="True"
+                ItemClick="OnDirectoryItemClick"
+                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <GridView.ItemContainerStyle>
+                    <Style TargetType="GridViewItem">
+                        <Setter Property="Margin" Value="0,0,14,14" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </GridView.ItemContainerStyle>
+                <GridView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" ItemWidth="260" ItemHeight="102" />
+                    </ItemsPanelTemplate>
+                </GridView.ItemsPanel>
+                <GridView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DirectoryEntry">
+                        <Border
+                            Tag="{x:Bind FullPath}"
+                            MinHeight="90"
+                            Padding="14,10"
+                            Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource CardCornerRadius}"
+                            Opacity="{x:Bind TileOpacity}">
+                            <Border.ContextFlyout>
+                                <MenuFlyout Opening="OnFolderMenuOpening">
+                                    <MenuFlyoutItem Text="隐藏目录" Click="OnHideFolderClick">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xED1A;" FontFamily="Segoe Fluent Icons" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="删除目录索引" Click="OnDeleteFolderClick">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </Border.ContextFlyout>
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -323,47 +330,68 @@
                                             VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Grid>
-                            </Button>
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
+                        </Border>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
 
-                <!-- Grid View (16:9 Widescreen Cards) -->
-                <ItemsRepeater x:Name="PosterList">
-                    <ItemsRepeater.Layout>
-                        <UniformGridLayout
-                            MinItemWidth="214"
-                            MinItemHeight="158"
-                            MinColumnSpacing="14"
-                            MinRowSpacing="14"
-                            ItemsStretch="None"
-                            ItemsJustification="Start" />
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:LibraryItemViewModel">
-                            <controls:PosterCard Item="{x:Bind}" Width="214" Height="158" />
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
+            <!-- Grid View (16:9 Widescreen Cards) -->
+            <GridView
+                x:Name="PosterList"
+                Grid.Row="1"
+                SelectionMode="None"
+                IsItemClickEnabled="True"
+                ItemClick="OnItemClick"
+                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <GridView.ItemContainerStyle>
+                    <Style TargetType="GridViewItem">
+                        <Setter Property="Margin" Value="0,0,14,14" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Left" />
+                    </Style>
+                </GridView.ItemContainerStyle>
+                <GridView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" ItemWidth="228" ItemHeight="172" />
+                    </ItemsPanelTemplate>
+                </GridView.ItemsPanel>
+                <GridView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                        <controls:PosterCard Item="{x:Bind}" Width="214" Height="158" />
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
 
-                <!-- Flat List View -->
-                <ItemsRepeater x:Name="FlatList" Visibility="Collapsed">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Vertical" Spacing="6" />
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:LibraryItemViewModel">
-                            <Button
-                                Click="OnPosterClick"
-                                Tag="{x:Bind}"
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Stretch"
-                                Background="{StaticResource CardBackgroundBrush}"
-                                BorderBrush="{StaticResource CardBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="{StaticResource DefaultCornerRadius}"
-                                Padding="14,10">
-                                <Button.ContextFlyout>
+            <!-- Flat List View -->
+            <ListView
+                x:Name="FlatList"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                SelectionMode="None"
+                IsItemClickEnabled="True"
+                ItemClick="OnItemClick"
+                ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,6" />
+                        <Setter Property="MinHeight" Value="0" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                        <Border
+                            Tag="{x:Bind}"
+                            Background="{StaticResource CardBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{StaticResource DefaultCornerRadius}"
+                            Padding="14,10">
+                            <Border.ContextFlyout>
                                     <MenuFlyout>
                                         <MenuFlyoutItem Text="播放" Click="OnFlatListPlayClick">
                                             <MenuFlyoutItem.Icon>
@@ -398,7 +426,7 @@
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
                                     </MenuFlyout>
-                                </Button.ContextFlyout>
+                            </Border.ContextFlyout>
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -422,12 +450,11 @@
                                                  CornerRadius="2" />
                                     <TextBlock Grid.Column="4" Text="{Binding DurationText}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
                                 </Grid>
-                            </Button>
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
-            </StackPanel>
-        </ScrollViewer>
+                        </Border>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
 
         <!-- Empty State -->
         <Grid Grid.Row="4" x:Name="EmptyState" Visibility="Collapsed" Margin="0,32,0,0">

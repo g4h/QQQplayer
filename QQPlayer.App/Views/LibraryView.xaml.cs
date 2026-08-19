@@ -166,12 +166,19 @@ public sealed partial class LibraryView : Page
             LibraryScroller.Visibility = _vm.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        DirList.Visibility = _vm.SubDirectories.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var hasDirs = _vm.SubDirectories.Count > 0;
+        var showFiles = _vm.Items.Count > 0 && !_vm.HasError;
+        DirList.Visibility = hasDirs ? Visibility.Visible : Visibility.Collapsed;
+        if (LibraryDirsRow is not null)
+        {
+            LibraryDirsRow.Height = hasDirs && !showFiles
+                ? new GridLength(1, GridUnitType.Star)
+                : GridLength.Auto;
+        }
         if (AddFolderButton is not null)
             AddFolderButton.Visibility = _vm.IsJellyfin ? Visibility.Collapsed : Visibility.Visible;
         if (RescanButton is not null)
             RescanButton.Visibility = _vm.IsJellyfin ? Visibility.Collapsed : Visibility.Visible;
-        var showFiles = _vm.Items.Count > 0 && !_vm.HasError;
         PosterList.Visibility = showFiles && _vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
         FlatList.Visibility = showFiles && !_vm.IsGridView ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -226,6 +233,12 @@ public sealed partial class LibraryView : Page
     {
         if (sender is Button { Tag: string path } && !string.IsNullOrEmpty(path))
             await _vm.NavigateToAsync(path);
+    }
+
+    private async void OnDirectoryItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is DirectoryEntry dir && !string.IsNullOrEmpty(dir.FullPath))
+            await _vm.NavigateToAsync(dir.FullPath);
     }
 
     private void OnFolderMenuOpening(object sender, object e)

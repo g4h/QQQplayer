@@ -352,14 +352,18 @@ public sealed class PlaybackManager : IDisposable
         load?.Dispose();
 
         StopSaveTimer();
-        _playbackGate.Wait();
+        var entered = false;
+        try { entered = _playbackGate.Wait(TimeSpan.FromSeconds(1)); }
+        catch (ObjectDisposedException) { return; }
+        if (!entered)
+            _logger?.LogWarning("Playback gate timed out during dispose");
         try
         {
             var media = CurrentMedia;
             var store = _activeStore;
             var key = _activeKey;
-            var pos = _player.Position ?? 0;
-            var dur = _player.Duration ?? 0;
+            var pos = (_player.Position is { } p && double.IsFinite(p) && p >= 0) ? p : _lastKnownPosition;
+            var dur = (_player.Duration is { } val && double.IsFinite(val) && val > 0) ? val : _lastKnownDuration;
             if (media is not null && store is not null && !string.IsNullOrEmpty(key) &&
                 double.IsFinite(pos) && pos >= 0)
             {
@@ -367,7 +371,15 @@ public sealed class PlaybackManager : IDisposable
                 QueueProgressWrite(() => store.OnPlaybackStoppedAsync(key, pos, d, completed: false),
                     "Failed to save shutdown progress");
             }
-            DrainProgressWritesAsync(CancellationToken.None).GetAwaiter().GetResult();
+            try
+            {
+                using var drainCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2000));
+                DrainProgressWritesAsync(drainCts.Token).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Timed out flushing playback progress on shutdown");
+            }
             _player.Dispose();
             CurrentMedia = null;
             _activeStore = null;
@@ -379,9 +391,12 @@ public sealed class PlaybackManager : IDisposable
         }
         finally
         {
-            _playbackGate.Release();
-            _playbackGate.Dispose();
-            _progressGate.Dispose();
+            if (entered)
+            {
+                try { _playbackGate.Release(); } catch { }
+            }
+            try { _playbackGate.Dispose(); } catch { }
+            try { _progressGate.Dispose(); } catch { }
         }
     }
 }

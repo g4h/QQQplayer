@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using WinRT.Interop;
 
@@ -39,7 +40,6 @@ public sealed partial class PlayerTopBarWindow : Window
 
     private readonly IntPtr _hwnd;
     private bool _isVisible;
-    private bool _topmost;
     private WndProcDelegate? _proc;
     private IntPtr _baseProc;
     private IntPtr _handCursor;
@@ -48,8 +48,7 @@ public sealed partial class PlayerTopBarWindow : Window
     public event Action? UserActivity;
     public event Action<int>? KeyDown;
 
-    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-    private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+
 
     private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
@@ -62,18 +61,19 @@ public sealed partial class PlayerTopBarWindow : Window
         {
             presenter.SetBorderAndTitleBar(false, false);
             presenter.IsResizable = false;
-            presenter.IsAlwaysOnTop = true;
+            presenter.IsAlwaysOnTop = false;
         }
 
         _ = SetWindowLongPtr(_hwnd, GWL_STYLE, (IntPtr)unchecked((int)(WS_POPUP | WS_CLIPSIBLINGS)));
         _ = SetWindowLongPtr(_hwnd, GWL_EXSTYLE, (IntPtr)unchecked((int)(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)));
+        OverlayZOrder.ClearTopmost(_hwnd);
 
         _handCursor = LoadCursor(IntPtr.Zero, new IntPtr(IDC_HAND));
         _proc = TopBarWndProc;
         _baseProc = GetWindowLongPtr(_hwnd, GWL_WNDPROC);
         _ = SetWindowLongPtr(_hwnd, GWL_WNDPROC, Marshal.GetFunctionPointerForDelegate(_proc));
 
-        SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 320, 42, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+        SetWindowPos(_hwnd, OverlayZOrder.Top, -32000, -32000, 320, 42, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
 
     /// <summary>Owns this window to the app window so it stays above it but not other apps.</summary>
@@ -84,7 +84,7 @@ public sealed partial class PlayerTopBarWindow : Window
     }
 
     /// <summary>True keeps the top bar topmost (fullscreen).</summary>
-    public void SetTopmost(bool topmost) => _topmost = topmost;
+    public void SetTopmost(bool topmost) => OverlayZOrder.ClearTopmost(_hwnd);
 
     private IntPtr TopBarWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
@@ -174,16 +174,19 @@ public sealed partial class PlayerTopBarWindow : Window
         _lastH = height;
         var flags = SWP_NOACTIVATE;
         if (_isVisible) flags |= SWP_SHOWWINDOW;
-        SetWindowPos(_hwnd, HWND_TOPMOST, screenX, screenY, width, height, flags);
+        var (after, placed) = OverlayZOrder.Place(_isVisible, flags);
+        SetWindowPos(_hwnd, after, screenX, screenY, width, height, placed);
     }
 
     public void ShowOverlay()
     {
         if (_hwnd == IntPtr.Zero) return;
+        var already = _isVisible;
         _isVisible = true;
         if (_lastX > -10000 && _lastY > -10000)
         {
-            SetWindowPos(_hwnd, HWND_TOPMOST, _lastX, _lastY, _lastW, _lastH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            var (after, flags) = OverlayZOrder.Place(already, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(_hwnd, after, _lastX, _lastY, _lastW, _lastH, flags);
         }
         else
         {

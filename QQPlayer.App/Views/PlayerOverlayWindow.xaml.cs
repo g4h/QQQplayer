@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
+using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using WinRT.Interop;
 
@@ -25,14 +26,10 @@ public sealed partial class PlayerOverlayWindow : Window
 
     private readonly IntPtr _hwnd;
     private bool _isVisible;
-    private bool _topmost;
 
     public event Action? BackRequested;
     public event Action? UserActivity;
     public event Action<int>? KeyDown;
-
-    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-    private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
 
     public PlayerOverlayWindow()
     {
@@ -43,13 +40,14 @@ public sealed partial class PlayerOverlayWindow : Window
         {
             presenter.SetBorderAndTitleBar(false, false);
             presenter.IsResizable = false;
-            presenter.IsAlwaysOnTop = true;
+            presenter.IsAlwaysOnTop = false;
         }
 
         _ = SetWindowLongPtr(_hwnd, GWL_STYLE, (IntPtr)unchecked((int)(WS_POPUP | WS_CLIPSIBLINGS)));
         _ = SetWindowLongPtr(_hwnd, GWL_EXSTYLE, (IntPtr)unchecked((int)(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)));
+        OverlayZOrder.ClearTopmost(_hwnd);
 
-        SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 640, 76, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+        SetWindowPos(_hwnd, OverlayZOrder.Top, -32000, -32000, 640, 76, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
 
     /// <summary>Owns this window to the app window so it stays above it but not other apps.</summary>
@@ -59,8 +57,7 @@ public sealed partial class PlayerOverlayWindow : Window
             _ = SetWindowLongPtr(_hwnd, GWLP_HWNDPARENT, ownerHwnd);
     }
 
-    /// <summary>True keeps the overlay topmost (fullscreen).</summary>
-    public void SetTopmost(bool topmost) => _topmost = topmost;
+    public void SetTopmost(bool topmost) => OverlayZOrder.ClearTopmost(_hwnd);
 
     private int _lastX = -32000, _lastY = -32000, _lastW = 640, _lastH = 76;
 
@@ -80,16 +77,19 @@ public sealed partial class PlayerOverlayWindow : Window
         _lastH = height;
         var flags = SWP_NOACTIVATE;
         if (_isVisible) flags |= SWP_SHOWWINDOW;
-        SetWindowPos(_hwnd, HWND_TOPMOST, screenX, screenY, width, height, flags);
+        var (after, placed) = OverlayZOrder.Place(_isVisible, flags);
+        SetWindowPos(_hwnd, after, screenX, screenY, width, height, placed);
     }
 
     public void ShowOverlay()
     {
         if (_hwnd == IntPtr.Zero) return;
+        var already = _isVisible;
         _isVisible = true;
         if (_lastX > -10000 && _lastY > -10000)
         {
-            SetWindowPos(_hwnd, HWND_TOPMOST, _lastX, _lastY, _lastW, _lastH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            var (after, flags) = OverlayZOrder.Place(already, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(_hwnd, after, _lastX, _lastY, _lastW, _lastH, flags);
         }
         else
         {

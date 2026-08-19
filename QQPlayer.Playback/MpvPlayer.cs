@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using QQPlayer.Playback.Interop;
 
@@ -18,6 +19,7 @@ public sealed class MpvPlayer : IDisposable
 {
     private readonly MpvInstance _mpv;
     private readonly ILogger? _logger;
+    private IntPtr _wid;
     private ulong _obsTimePos, _obsDuration, _obsPause, _obsEof, _obsSubText;
     private PlaybackState _state = PlaybackState.Idle;
     private double? _pendingSeek;
@@ -47,6 +49,8 @@ public sealed class MpvPlayer : IDisposable
         // Presentation: GPU next-gen VO on D3D11, rendered into the window provided via wid.
         _mpv.SetOption("vo", "gpu-next");
         _mpv.SetOption("gpu-api", "d3d11");
+        // Direct rendering into decoder surfaces can keep a stale DPB across pause/resume.
+        try { _mpv.SetOption("vd-lavc-dr", "no"); } catch { }
         // We own the UI: no mpv OSD, no built-in bindings.
         _mpv.SetOption("osc", "no");
         _mpv.SetOption("osd-level", "0");
@@ -163,7 +167,11 @@ public sealed class MpvPlayer : IDisposable
     // ---------- Playback control ----------
 
     /// <summary>Embeds video into an existing HWND (must be called before Load).</summary>
-    public void AttachWindow(IntPtr hwnd) => _mpv.SetPropertyInt64("wid", hwnd.ToInt64());
+    public void AttachWindow(IntPtr hwnd)
+    {
+        _wid = hwnd;
+        _mpv.SetPropertyInt64("wid", hwnd.ToInt64());
+    }
 
     /// <summary>Starts playback; seek to <paramref name="startPosition"/> seconds when given.</summary>
     public void Load(string filePath, double? startPosition = null)
@@ -189,7 +197,7 @@ public sealed class MpvPlayer : IDisposable
     public void Play()
     {
         if (_state is PlaybackState.Paused or PlaybackState.Ended)
-            _mpv.SetPropertyFlag("pause", false);
+            ResumeFromPause();
     }
 
     public void Pause() => _mpv.SetPropertyFlag("pause", true);
@@ -197,8 +205,45 @@ public sealed class MpvPlayer : IDisposable
     public void TogglePause()
     {
         var paused = _mpv.GetPropertyFlag("pause") ?? false;
-        _mpv.SetPropertyFlag("pause", !paused);
+        if (paused) ResumeFromPause();
+        else _mpv.SetPropertyFlag("pause", true);
     }
+
+    private void ResumeFromPause()
+    {
+        InvalidateVideoWindow();
+        var interpolating = _mpv.GetPropertyFlag("interpolation") ?? false;
+        _mpv.SetPropertyFlag("pause", false);
+        if (interpolating)
+        {
+            try
+            {
+                _mpv.SetPropertyString("video-sync", "audio");
+                _mpv.SetPropertyString("video-sync", "display-resample");
+            }
+            catch
+            {
+            }
+        }
+        InvalidateVideoWindow();
+    }
+
+    private void InvalidateVideoWindow()
+    {
+        if (_wid == IntPtr.Zero) return;
+        InvalidateRect(_wid, IntPtr.Zero, false);
+        RedrawWindow(_wid, IntPtr.Zero, IntPtr.Zero, RdwInvalidate | RdwUpdatenow | RdwAllchildren);
+    }
+
+    private const uint RdwInvalidate = 0x0001;
+    private const uint RdwUpdatenow = 0x0100;
+    private const uint RdwAllchildren = 0x0080;
+
+    [DllImport("user32.dll")]
+    private static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
 
     public void Stop()
     {
@@ -234,11 +279,12 @@ public sealed class MpvPlayer : IDisposable
     /// <summary>Sets decode mode for the NEXT load: auto / nvdec / d3d11va / software.</summary>
     public void SetDecodeMode(HwDecMode mode)
     {
+        // *-copy avoids zero-copy DPB reuse after pause, which shows as a split/frozen region until the next keyframe.
         var value = mode switch
         {
-            HwDecMode.Auto => "auto",
-            HwDecMode.Nvdec => "nvdec",
-            HwDecMode.D3d11Va => "d3d11va",
+            HwDecMode.Auto => "auto-copy",
+            HwDecMode.Nvdec => "nvdec-copy",
+            HwDecMode.D3d11Va => "d3d11va-copy",
             _ => "no"
         };
         _mpv.SetPropertyString("hwdec", value);
@@ -293,7 +339,8 @@ public sealed class MpvPlayer : IDisposable
             var lang = _mpv.GetPropertyString($"track-list/{i}/lang");
             var title = _mpv.GetPropertyString($"track-list/{i}/title");
             var selected = _mpv.GetPropertyFlag($"track-list/{i}/selected") ?? false;
-            list.Add(new MediaTrack(id, type, lang, title, selected));
+            var external = _mpv.GetPropertyString($"track-list/{i}/external-filename");
+            list.Add(new MediaTrack(id, type, lang, title, selected, external));
         }
         return list;
     }
@@ -304,6 +351,22 @@ public sealed class MpvPlayer : IDisposable
     {
         if (id is null or <= 0) _mpv.SetPropertyString("sid", "no");
         else _mpv.SetPropertyString("sid", id.Value.ToString());
+    }
+
+    public int GetSelectedSubtitleId() => GetSelectedSubtitleSource().Sid;
+
+    public (int Sid, string? ExternalFile) GetSelectedSubtitleSource()
+    {
+        foreach (var track in GetTracks())
+        {
+            if (track.Type == "sub" && track.Selected && track.Id > 0)
+                return (track.Id, string.IsNullOrWhiteSpace(track.ExternalFilename) ? null : track.ExternalFilename);
+        }
+
+        var sid = _mpv.GetPropertyString("sid");
+        if (int.TryParse(sid, out var parsed) && parsed > 0)
+            return (parsed, null);
+        return (0, null);
     }
     /// <summary>
     /// RTX Video path via d3d11vpp. VSR only engages when the processor actually
@@ -382,7 +445,7 @@ public enum HwDecMode
     Software
 }
 
-public sealed record MediaTrack(int Id, string Type, string? Lang, string? Title, bool Selected)
+public sealed record MediaTrack(int Id, string Type, string? Lang, string? Title, bool Selected, string? ExternalFilename = null)
 {
     public string Label
     {

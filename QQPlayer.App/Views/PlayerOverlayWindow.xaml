@@ -5,7 +5,41 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:QQPlayer.App.Controls">
 
-    <Grid x:Name="OverlayRoot" Background="Transparent" PointerMoved="OnRootPointerMoved" PreviewKeyDown="OnRootKeyDown">
+    <Grid x:Name="OverlayRoot" RequestedTheme="Dark" Background="Transparent" PointerMoved="OnRootPointerMoved" PreviewKeyDown="OnRootKeyDown">
+        <Grid.Resources>
+            <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F2141824" />
+            <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#40FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutItemForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutItemForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutItemForegroundDisabled" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutItemBackground" Color="Transparent" />
+            <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#2E3A52" />
+            <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#3D4D6B" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemForegroundDisabled" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemBackground" Color="Transparent" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#2E3A52" />
+            <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPressed" Color="#3D4D6B" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemForegroundDisabled" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemCheckGlyphForeground" Color="#FF818CF8" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemCheckGlyphForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemCheckGlyphForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemBackground" Color="Transparent" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemBackgroundPointerOver" Color="#2E3A52" />
+            <SolidColorBrush x:Key="ToggleMenuFlyoutItemBackgroundPressed" Color="#3D4D6B" />
+            <SolidColorBrush x:Key="MenuFlyoutSeparatorBackground" Color="#26FFFFFF" />
+
+            <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource OverlayMenuFlyoutPresenterStyle}" />
+            <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource OverlayMenuFlyoutItemStyle}" />
+            <Style TargetType="ToggleMenuFlyoutItem" BasedOn="{StaticResource OverlayToggleMenuFlyoutItemStyle}" />
+            <Style TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource OverlayMenuFlyoutSubItemStyle}" />
+        </Grid.Resources>
         <controls:PlayerControlBar x:Name="Bar" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
     </Grid>
 </Window>

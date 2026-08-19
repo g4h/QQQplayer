@@ -146,7 +146,7 @@
     </Task>
   </UsingTask>
 
-  <Target Name="AutoIncrementVersion" BeforeTargets="BeforeBuild;BeforeCompile;GenerateAssemblyInfo">
+  <Target Name="AutoIncrementVersion" BeforeTargets="BeforeBuild;BeforeCompile;GenerateAssemblyInfo" Condition="'$(AutoIncrementVersionEnabled)' == 'true'">
     <AutoIncrementVersionTask
         VersionFilePath="$(MSBuildThisFileDirectory)version.props"
         SessionLockPath="$(MSBuildThisFileDirectory)obj\build_session.lock">

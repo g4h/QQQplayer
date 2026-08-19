@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using QQPlayer.App.Views;
@@ -26,6 +27,7 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             LogUnhandled("Application.UnhandledException", e.Exception);
+            e.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             LogUnhandled("AppDomain.UnhandledException", e.ExceptionObject as Exception);
@@ -126,6 +128,10 @@ public partial class App : Application
         // ---- Services ----
         var dictionaryService = new DictionaryService(Logger);
         var flashEngine = new FlashPlaybackEngine(history, Logger);
+        var subtitleTranslator = new SubtitleTranslationService(Logger);
+        var subtitleLookahead = new SubtitleLookahead(Logger);
+        var dispatcherQueue = DispatcherQueue.GetForCurrentThread();
+        subtitleTranslator.ConfirmDownloadAsync = (option, ct) => ConfirmModelDownloadAsync(option, dispatcherQueue, ct);
         Services.Register<IDictionaryService>(() => dictionaryService);
         Services.Register(() => dictionaryService);
         Services.Register(() => loggerFactory);
@@ -136,12 +142,13 @@ public partial class App : Application
         Services.Register(() => playbackManager);
         Services.Register(() => playbackQueue);
         Services.Register(() => flashEngine);
-        var dispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        Services.Register(() => subtitleTranslator);
+        Services.Register(() => subtitleLookahead);
         Services.Register(() => new HomeViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new FavoritesViewModel(library, dispatcherQueue));
         Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
-        Services.Register(() => new PlayerViewModel(playbackManager, playbackQueue, flashEngine, library, dispatcherQueue, settingsStore));
-        Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
+        Services.Register(() => new PlayerViewModel(playbackManager, playbackQueue, flashEngine, library, dispatcherQueue, settingsStore, subtitleTranslator, subtitleLookahead));
+        Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue, subtitleTranslator));
         Services.Register(() => new VideoSurfaceHost());
 
         // ---- Window ----
@@ -163,11 +170,50 @@ public partial class App : Application
         }
     }
 
+    private static Task<bool> ConfirmModelDownloadAsync(SubtitleLlmOption option, DispatcherQueue dispatcher, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<bool>();
+        if (!dispatcher.TryEnqueue(async () =>
+            {
+                try
+                {
+                    var xamlRoot = MainWindowInstance?.Content?.XamlRoot;
+                    if (xamlRoot is null)
+                    {
+                        tcs.TrySetResult(false);
+                        return;
+                    }
+
+                    var size = SubtitleModelDownloader.FormatSizeMb(option.ApproxMb);
+                    var dialog = new ContentDialog
+                    {
+                        Title = "下载翻译模型",
+                        Content = $"本地没有「{option.DisplayName}」。\n\n将从 Hugging Face 下载约 {size} 到本机，并校验 SHA256。\n下载期间请保持网络畅通。",
+                        PrimaryButtonText = "下载",
+                        CloseButtonText = "取消",
+                        DefaultButton = ContentDialogButton.Primary,
+                        XamlRoot = xamlRoot
+                    };
+                    ThemeManager.ApplyToDialog(dialog);
+                    var result = await dialog.ShowAsync();
+                    tcs.TrySetResult(result == ContentDialogResult.Primary);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            }))
+        {
+            tcs.TrySetResult(false);
+        }
+
+        return tcs.Task.WaitAsync(ct);
+    }
+
     private static async Task RestoreLibraryAsync(MediaLibraryService library, ThumbnailService thumbnails)
     {
         try
         {
-            await library.CleanupOrphanFilesAsync();
             await library.StartWatchersAsync();
             await thumbnails.CleanupOrphanFilesAsync();
             library.StartBackgroundThumbnailGeneration();
@@ -184,7 +230,9 @@ public partial class App : Application
         // and the process never actually exits.
         try
         {
-            Task.Run(Teardown).Wait(TimeSpan.FromSeconds(2));
+            var teardown = Task.Run(Teardown);
+            if (!teardown.Wait(TimeSpan.FromSeconds(4)))
+                Logger?.LogWarning("Shutdown still running after 4s; continuing process exit");
         }
         catch (Exception ex)
         {
@@ -197,6 +245,9 @@ public partial class App : Application
         try { Services.Resolve<PlaybackManager>().Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Playback dispose failed"); }
 
+        try { Services.Resolve<FlashPlaybackEngine>().Dispose(); }
+        catch (Exception ex) { Logger?.LogWarning(ex, "Flash playback engine dispose failed"); }
+
         try { Services.Resolve<MediaLibraryService>().Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Library dispose failed"); }
 
@@ -204,5 +255,7 @@ public partial class App : Application
         try { Services.Resolve<MpvMediaProbe>().Dispose(); } catch { }
         try { Services.Resolve<MpvThumbnailExtractor>().Dispose(); } catch { }
         try { Services.Resolve<VideoSurfaceHost>().Dispose(); } catch { }
+        try { Services.Resolve<SubtitleTranslationService>().Dispose(); } catch { }
+        try { Services.Resolve<SubtitleLookahead>().Dispose(); } catch { }
     }
 }

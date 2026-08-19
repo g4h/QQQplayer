@@ -42,6 +42,41 @@
                 <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource CardBorderBrush}" />
             </Style>
+
+            <!-- Dedicated high-contrast brushes for Player Overlay UI and Popups (always dark/cinema mode) -->
+            <SolidColorBrush x:Key="PlayerOverlayFlyoutBackgroundBrush" Color="#F2141824" />
+            <SolidColorBrush x:Key="PlayerOverlayFlyoutBorderBrush" Color="#40FFFFFF" />
+            <SolidColorBrush x:Key="PlayerOverlayFlyoutTextPrimaryBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="PlayerOverlayFlyoutTextSecondaryBrush" Color="#FFCBD5E1" />
+            <SolidColorBrush x:Key="PlayerOverlayFlyoutTextDisabledBrush" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="PlayerOverlayFlyoutHoverBackgroundBrush" Color="#2E3A52" />
+            <SolidColorBrush x:Key="PlayerOverlayFlyoutSeparatorBrush" Color="#26FFFFFF" />
+
+            <!-- Player overlay menus live in a separate HWND; force dark chrome + crisp white text. -->
+            <Style x:Key="OverlayMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter">
+                <Setter Property="RequestedTheme" Value="Dark" />
+                <Setter Property="Background" Value="{StaticResource PlayerOverlayFlyoutBackgroundBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource PlayerOverlayFlyoutBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="4,6" />
+                <Setter Property="Foreground" Value="{StaticResource PlayerOverlayFlyoutTextPrimaryBrush}" />
+            </Style>
+            <Style x:Key="OverlayMenuFlyoutItemStyle" TargetType="MenuFlyoutItem">
+                <Setter Property="RequestedTheme" Value="Dark" />
+                <Setter Property="Foreground" Value="{StaticResource PlayerOverlayFlyoutTextPrimaryBrush}" />
+                <Setter Property="FontSize" Value="13" />
+            </Style>
+            <Style x:Key="OverlayToggleMenuFlyoutItemStyle" TargetType="ToggleMenuFlyoutItem">
+                <Setter Property="RequestedTheme" Value="Dark" />
+                <Setter Property="Foreground" Value="{StaticResource PlayerOverlayFlyoutTextPrimaryBrush}" />
+                <Setter Property="FontSize" Value="13" />
+            </Style>
+            <Style x:Key="OverlayMenuFlyoutSubItemStyle" TargetType="MenuFlyoutSubItem">
+                <Setter Property="RequestedTheme" Value="Dark" />
+                <Setter Property="Foreground" Value="{StaticResource PlayerOverlayFlyoutTextPrimaryBrush}" />
+                <Setter Property="FontSize" Value="13" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

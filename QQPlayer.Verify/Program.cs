@@ -66,6 +66,7 @@ public static class Program
         await AdjacentMediaAsync();
         await FavoriteFoldersTestAsync();
         await MoveRootFolderTestAsync();
+        SubtitleCueTests();
 
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -82,6 +83,69 @@ public static class Program
         {
             _failed++;
             Console.WriteLine($"  FAIL  {name} {(detail is null ? "" : detail)}");
+        }
+    }
+
+    private static void SubtitleCueTests()
+    {
+        Check("sub-normalize-ass-tags",
+            SubtitleText.Normalize(@"{\an2}{\i1}Hello\NWorld") == "Hello\nWorld");
+        Check("sub-fingerprint",
+            SubtitleText.Fingerprint("Hello\nWorld") == "Hello World");
+        Check("sub-should-translate-english",
+            SubtitleText.ShouldTranslate(@"{\an2}Hello there", out var cleaned) && cleaned == "Hello there");
+        Check("sub-should-skip-chinese",
+            !SubtitleText.ShouldTranslate("你好世界", out _));
+
+        const string srt =
+            """
+            1
+            00:00:01,000 --> 00:00:03,000
+            First line
+
+            2
+            00:00:04,000 --> 00:00:06,000
+            Second line
+
+            3
+            00:00:07,000 --> 00:00:09,000
+            Third line
+            """;
+        var srtCues = SubtitleCueParser.Parse(srt, ".srt");
+        Check("sub-parse-srt-count", srtCues.Count == 3, $"got {srtCues.Count}");
+        Check("sub-parse-srt-text", srtCues[1].Text == "Second line");
+        var upcoming = SubtitleCueParser.GetUpcoming(srtCues, 2.0, "First line", 2);
+        Check("sub-upcoming-from-current",
+            upcoming.Count == 2 && upcoming[0] == "Second line" && upcoming[1] == "Third line",
+            $"got {string.Join(" | ", upcoming)}");
+
+        const string ass =
+            """
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\i1}Hello, world
+            Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,Next cue
+            """;
+        var assCues = SubtitleCueParser.Parse(ass, ".ass");
+        Check("sub-parse-ass-count", assCues.Count == 2, $"got {assCues.Count}");
+        Check("sub-parse-ass-comma-text", assCues[0].Text == "Hello, world", $"got '{assCues[0].Text}'");
+
+        var dir = Path.Combine(Path.GetTempPath(), "qplayer-sub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var video = Path.Combine(dir, "Movie.mkv");
+            File.WriteAllText(video, "x");
+            File.WriteAllText(Path.Combine(dir, "Movie.zh.srt"), "1\n00:00:01,000 --> 00:00:02,000\n中文\n");
+            File.WriteAllText(Path.Combine(dir, "Movie.en.srt"), srt);
+            var found = SubtitleCueParser.FindBestSidecar(video);
+            Check("sub-sidecar-prefers-english",
+                found is not null && Path.GetFileName(found) == "Movie.en.srt",
+                $"got {found}");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
         }
     }
 
@@ -232,6 +296,57 @@ public static class Program
         Check("cleanup-orphans-removed", cleanedCount >= 1, $"got {cleanedCount}");
         var cwAfterOrphanClean = await library.GetContinueWatchingAsync(1);
         Check("cw-after-orphan-clean-empty", cwAfterOrphanClean.Count == 0, $"got {cwAfterOrphanClean.Count}");
+
+        // Test 1: Direct play GetOrCreateMediaByPathAsync & history persistence
+        var standaloneFile = Path.Combine(Path.GetTempPath(), "qplayer-verify-standalone-" + Guid.NewGuid().ToString("N") + ".mp4");
+        await File.WriteAllBytesAsync(standaloneFile, new byte[1024]);
+        var directMedia = await library.GetOrCreateMediaByPathAsync(standaloneFile);
+        Check("direct-play-media-created", directMedia is not null && directMedia.Id > 0 && directMedia.LibraryId == 0);
+        if (directMedia is not null)
+        {
+            await history.SaveProgressAsync(directMedia.Id, 350, 700);
+            var directResume = await history.GetResumePointAsync(directMedia.Id);
+            Check("direct-play-progress-persisted", directResume == 350, $"got {directResume}");
+
+            // Verify orphan cleanup does not delete existing standalone files
+            await library.CleanupOrphanFilesAsync();
+            var standaloneAfterClean = await library.GetMediaByPathAsync(standaloneFile);
+            Check("cleanup-orphans-preserves-standalone-file", standaloneAfterClean is not null && standaloneAfterClean.Id == directMedia.Id);
+            var resumeAfterClean = await history.GetResumePointAsync(directMedia.Id);
+            Check("cleanup-orphans-preserves-standalone-progress", resumeAfterClean == 350, $"got {resumeAfterClean}");
+        }
+        File.Delete(standaloneFile);
+
+        // Test 2: Offline / Inaccessible folder does not wipe media files or history
+        var offlineDir = Path.Combine(Path.GetTempPath(), "qplayer-verify-offline-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(offlineDir);
+        var offFile = Path.Combine(offlineDir, "OfflineVideo.mkv");
+        await File.WriteAllBytesAsync(offFile, new byte[1024]);
+        var offFolder = await library.AddFolderAsync(1, offlineDir, recursive: true);
+        await library.RescanLibraryAsync();
+        var offMedia = (await library.GetLibraryItemsAsync()).FirstOrDefault(x => x.Path.Equals(offFile, StringComparison.OrdinalIgnoreCase));
+        Check("offline-test-media-indexed", offMedia is not null);
+        if (offMedia is not null)
+        {
+            await history.SaveProgressAsync(offMedia.MediaId, 420, 900);
+
+            // Simulate drive unplug / offline by renaming directory temporarily
+            var tempOfflineDir = offlineDir + "-unplugged";
+            Directory.Move(offlineDir, tempOfflineDir);
+
+            // Rescan should safely skip the inaccessible folder without deleting media or history
+            await library.RescanLibraryAsync();
+
+            var offMediaAfterRescan = await library.GetMediaAsync(offMedia.MediaId);
+            Check("scan-offline-folder-preserves-media", offMediaAfterRescan is not null);
+            var offResumeAfterRescan = await history.GetResumePointAsync(offMedia.MediaId);
+            Check("scan-offline-folder-preserves-history", offResumeAfterRescan == 420, $"got {offResumeAfterRescan}");
+
+            // Restore directory and cleanup folder
+            Directory.Move(tempOfflineDir, offlineDir);
+            await library.RemoveFolderAsync(offFolder!.Id);
+            Directory.Delete(offlineDir, true);
+        }
 
         await library.DisposeAsync();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

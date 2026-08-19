@@ -184,8 +184,17 @@ public static class ThemeManager
         SetOrUpdateBrush(res, "ListViewItemForeground", skin.TextPrimary);
         SetOrUpdateBrush(res, "ListViewItemForegroundPointerOver", skin.TextPrimary);
 
+        SetOrUpdateBrush(res, "MenuFlyoutPresenterBackground", skin.CardBackground);
+        SetOrUpdateBrush(res, "MenuFlyoutPresenterBorderBrush", skin.CardBorder);
         SetOrUpdateBrush(res, "MenuFlyoutItemForeground", skin.TextPrimary);
         SetOrUpdateBrush(res, "MenuFlyoutItemForegroundPointerOver", skin.TextPrimary);
+        SetOrUpdateBrush(res, "MenuFlyoutItemForegroundPressed", skin.TextPrimary);
+        SetOrUpdateBrush(res, "MenuFlyoutItemForegroundDisabled", skin.TextTertiary);
+        SetOrUpdateBrush(res, "MenuFlyoutSubItemForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "MenuFlyoutSubItemForegroundPointerOver", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ToggleMenuFlyoutItemForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ToggleMenuFlyoutItemForegroundPointerOver", skin.TextPrimary);
+        SetOrUpdateBrush(res, "MenuFlyoutSeparatorBackground", skin.CardBorder);
 
         SetOrUpdateBrush(res, "ContentDialogBackground", skin.CardBackground);
         SetOrUpdateBrush(res, "ContentDialogForeground", skin.TextPrimary);

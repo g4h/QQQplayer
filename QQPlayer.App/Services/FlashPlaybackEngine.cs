@@ -429,8 +429,12 @@ public sealed class FlashPlaybackEngine : IDisposable
 
     public void Dispose()
     {
-        _saveTimer?.Dispose();
-        _saveTimer = null;
+        StopSaveTimer();
+        try
+        {
+            FlushProgressAsync().GetAwaiter().GetResult();
+        }
+        catch { }
         _sessionGate.Dispose();
     }
 }
