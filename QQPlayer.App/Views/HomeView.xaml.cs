@@ -76,4 +76,24 @@ public sealed partial class HomeView : Page
     {
         if (_vm is not null) await _vm.LoadAsync();
     }
+
+    private void OnHideLibraryClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem item
+            && item.Parent is MenuFlyout flyout
+            && flyout.Target is FrameworkElement { Tag: LibraryCardViewModel card })
+        {
+            _vm?.HideLibraryCommand.Execute(card);
+        }
+    }
+
+    private void OnEnterLibraryClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem item
+            && item.Parent is MenuFlyout flyout
+            && flyout.Target is FrameworkElement { Tag: LibraryCardViewModel card })
+        {
+            _vm?.OpenLibraryCommand.Execute(card);
+        }
+    }
 }

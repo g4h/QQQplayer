@@ -36,6 +36,12 @@
             <CornerRadius x:Key="CardCornerRadius">10</CornerRadius>
             <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
             <CornerRadius x:Key="PillCornerRadius">20</CornerRadius>
+
+            <Style TargetType="ContentDialog">
+                <Setter Property="Background" Value="{StaticResource CardBackgroundBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource CardBorderBrush}" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

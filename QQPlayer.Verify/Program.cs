@@ -61,9 +61,11 @@ public static class Program
         }
 
         await SettingsRoundTripAsync();
+        await DictionaryServiceTestAsync();
         await LibraryAndHistoryAsync();
         await AdjacentMediaAsync();
         await FavoriteFoldersTestAsync();
+        await MoveRootFolderTestAsync();
 
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -168,6 +170,38 @@ public static class Program
         Check("summary-library-count", summaries.Count == 1);
         Check("summary-media-count", summaries[0].MediaCount == 3, $"got {summaries[0].MediaCount}");
         Check("summary-cw-count", summaries[0].ContinueWatching.Count == 1, $"got {summaries[0].ContinueWatching.Count}");
+
+        // Test ShowOnHome
+        await library.SetLibraryShowOnHomeAsync(1, false);
+        var hiddenSummaries = await library.GetLibrarySummariesWithContinueWatchingAsync(onlyVisibleOnHome: true);
+        Check("show-on-home-hide", hiddenSummaries.Count == 0, $"got {hiddenSummaries.Count}");
+        var allSummaries = await library.GetLibrarySummariesWithContinueWatchingAsync(onlyVisibleOnHome: false);
+        Check("show-on-home-all-includes-hidden", allSummaries.Count == 1, $"got {allSummaries.Count}");
+        await library.SetLibraryShowOnHomeAsync(1, true);
+        var visibleSummaries = await library.GetLibrarySummariesWithContinueWatchingAsync(onlyVisibleOnHome: true);
+        Check("show-on-home-unhide", visibleSummaries.Count == 1, $"got {visibleSummaries.Count}");
+
+        // Test DeleteDiskFileAsync
+        var delFile = Path.Combine(mediaDir, "DeleteMe.mp4");
+        await File.WriteAllBytesAsync(delFile, new byte[128]);
+        await library.UpsertFileAsync(delFile);
+        Check("file-created-before-del", File.Exists(delFile));
+        await library.DeleteDiskFileAsync(delFile);
+        Check("file-deleted-from-disk", !File.Exists(delFile));
+        var itemsAfterFileDel = await library.GetLibraryItemsAsync();
+        Check("file-deleted-from-db", !itemsAfterFileDel.Any(x => x.Path.Equals(delFile, StringComparison.OrdinalIgnoreCase)));
+
+        // Test DeleteDiskDirectoryAsync
+        var delSub = Path.Combine(mediaDir, "DeleteFolder");
+        Directory.CreateDirectory(delSub);
+        var delSubFile = Path.Combine(delSub, "SubVideo.mp4");
+        await File.WriteAllBytesAsync(delSubFile, new byte[128]);
+        await library.UpsertFileAsync(delSubFile);
+        Check("dir-created-before-del", Directory.Exists(delSub));
+        await library.DeleteDiskDirectoryAsync(1, delSub);
+        Check("dir-deleted-from-disk", !Directory.Exists(delSub));
+        var itemsAfterDirDel = await library.GetLibraryItemsAsync();
+        Check("dir-deleted-from-db", !itemsAfterDirDel.Any(x => x.Path.StartsWith(delSub, StringComparison.OrdinalIgnoreCase)));
 
         // Folder removal cascades.
         await library.RemoveFolderAsync(folder!.Id);
@@ -328,6 +362,146 @@ public static class Program
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         File.Delete(dbPath);
         Directory.Delete(mediaDir, true);
+    }
+
+    private static async Task MoveRootFolderTestAsync()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), "qplayer-verify-move-" + Guid.NewGuid().ToString("N") + ".db");
+        DbInitializer.Initialize(DbInitializer.BuildConnectionString(dbPath));
+
+        Func<QplayerDbContext> factory = () =>
+        {
+            var options = new DbContextOptionsBuilder<QplayerDbContext>()
+                .UseSqlite(DbInitializer.BuildConnectionString(dbPath))
+                .Options;
+            return new QplayerDbContext(options);
+        };
+
+        var mediaDir = Path.Combine(Path.GetTempPath(), "qplayer-verify-move-media-" + Guid.NewGuid().ToString("N"));
+        var subDir = Path.Combine(mediaDir, "Season 1");
+        Directory.CreateDirectory(subDir);
+        var f1 = Path.Combine(mediaDir, "Movie.One.2020.1080p.mkv");
+        var f2 = Path.Combine(subDir, "s01e01.mkv");
+        await File.WriteAllBytesAsync(f1, new byte[1024]);
+        await File.WriteAllBytesAsync(f2, new byte[2048]);
+
+        var probe = new FakeProbe();
+        var history = new PlaybackHistoryService(factory);
+        var thumbsDir = Path.Combine(Path.GetTempPath(), "qplayer-verify-move-thumbs-" + Guid.NewGuid().ToString("N"));
+        var thumbnails = new ThumbnailService(factory, thumbsDir);
+        var library = new MediaLibraryService(factory, thumbnails, probe, extractor: null);
+
+        var source = (await library.GetLibrariesAsync())[0];
+        var target = await library.AddLibraryAsync("目标库");
+        Check("move-target-library-created", target is not null);
+        if (target is null) return;
+
+        var folder = await library.AddFolderAsync(source.Id, mediaDir, recursive: true);
+        Check("move-add-folder", folder is not null);
+        await library.RescanLibraryAsync();
+
+        var sourceItems = await library.GetLibraryItemsAsync(source.Id);
+        Check("move-source-scanned-2", sourceItems.Count == 2, $"got {sourceItems.Count}");
+        var movie = sourceItems.First(i => i.FileName.EndsWith("Movie.One.2020.1080p.mkv"));
+        var mediaId = movie.MediaId;
+
+        await history.SaveProgressAsync(mediaId, 180, 600);
+        var thumbPath = thumbnails.GetThumbnailPath(mediaId);
+        await File.WriteAllBytesAsync(thumbPath, new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+        await using (var db = factory())
+        {
+            db.Thumbnails.Add(new QQPlayer.Data.Entities.Thumbnail
+            {
+                MediaId = mediaId,
+                Path = thumbPath,
+                Source = "frame",
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await library.ToggleFavoriteFolderAsync(source.Id, subDir, "第一季");
+        await library.HideFolderAsync(source.Id, subDir);
+
+        var sameLib = await library.MoveRootFolderToLibraryAsync(folder!.Id, source.Id);
+        Check("move-reject-same-library", sameLib is not null);
+
+        var missing = await library.MoveRootFolderToLibraryAsync(folder.Id, 99999);
+        Check("move-reject-missing-target", missing is not null);
+
+        var error = await library.MoveRootFolderToLibraryAsync(folder.Id, target.Id);
+        Check("move-root-success", error is null, error);
+
+        var sourceAfter = await library.GetLibraryItemsAsync(source.Id);
+        var targetAfter = await library.GetLibraryItemsAsync(target.Id);
+        Check("move-source-empty", sourceAfter.Count == 0, $"got {sourceAfter.Count}");
+        Check("move-target-has-files", targetAfter.Count == 2, $"got {targetAfter.Count}");
+
+        var moved = targetAfter.First(i => i.MediaId == mediaId);
+        Check("move-keeps-media-id", moved.MediaId == mediaId);
+        Check("move-keeps-thumbnail", moved.ThumbnailPath == thumbPath && File.Exists(thumbPath), $"got {moved.ThumbnailPath}");
+        Check("move-keeps-progress", Math.Abs(moved.ProgressFraction - 0.3) < 1e-9, $"got {moved.ProgressFraction}");
+        Check("move-not-completed", moved.Completed == false);
+
+        var cwSource = await library.GetContinueWatchingAsync(source.Id);
+        var cwTarget = await library.GetContinueWatchingAsync(target.Id);
+        Check("move-cw-leaves-source", cwSource.Count == 0, $"got {cwSource.Count}");
+        Check("move-cw-follows-target", cwTarget.Count == 1 && cwTarget[0].MediaId == mediaId, $"got {cwTarget.Count}/{cwTarget.FirstOrDefault()?.MediaId}");
+
+        var summaries = await library.GetLibrarySummariesWithContinueWatchingAsync(onlyVisibleOnHome: false);
+        var sourceSummary = summaries.First(s => s.LibraryId == source.Id);
+        var targetSummary = summaries.First(s => s.LibraryId == target.Id);
+        Check("move-summary-source-count", sourceSummary.MediaCount == 0, $"got {sourceSummary.MediaCount}");
+        Check("move-summary-target-count", targetSummary.MediaCount == 2, $"got {targetSummary.MediaCount}");
+        Check("move-summary-cw-target", targetSummary.ContinueWatching.Count == 1 && targetSummary.ContinueWatching[0].MediaId == mediaId);
+
+        Check("move-favorite-follows", await library.IsFavoriteFolderAsync(target.Id, subDir));
+        Check("move-favorite-leaves-source", !await library.IsFavoriteFolderAsync(source.Id, subDir));
+        var hiddenTarget = await library.GetHiddenPathsAsync(target.Id);
+        var hiddenSource = await library.GetHiddenPathsAsync(source.Id);
+        Check("move-hidden-follows", hiddenTarget.Contains(subDir));
+        Check("move-hidden-leaves-source", !hiddenSource.Contains(subDir));
+
+        var sourceFolders = await library.GetFoldersAsync(source.Id);
+        var targetFolders = await library.GetFoldersAsync(target.Id);
+        Check("move-folder-row", sourceFolders.Count == 0 && targetFolders.Count == 1 &&
+            targetFolders[0].Path.Equals(mediaDir, StringComparison.OrdinalIgnoreCase));
+
+        await library.DisposeAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.Delete(dbPath);
+        Directory.Delete(mediaDir, true);
+        if (Directory.Exists(thumbsDir)) Directory.Delete(thumbsDir, true);
+    }
+
+    private static async Task DictionaryServiceTestAsync()
+    {
+        var dict = new DictionaryService();
+
+        // 1. Direct word lookup
+        var def1 = await dict.LookupAsync("study");
+        Check("dict-lookup-direct", def1 is not null && def1.Word == "study" && def1.Translation!.Contains("学习"));
+
+        // 2. Case insensitivity & punctuation trimming
+        var def2 = await dict.LookupAsync("  \"Player!\"  ");
+        Check("dict-lookup-clean", def2 is not null && def2.Word == "player" && def2.Translation!.Contains("播放器"));
+
+        // 3. Inflection: regular plural & past tense
+        var def3 = await dict.LookupAsync("movies");
+        Check("dict-lemma-plural", def3 is not null && def3.BaseWord == "movie");
+
+        var def4 = await dict.LookupAsync("watched");
+        Check("dict-lemma-past", def4 is not null && def4.BaseWord == "watch");
+
+        // 4. Inflection: irregular forms
+        var def5 = await dict.LookupAsync("went");
+        Check("dict-lemma-irregular-went", def5 is not null && def5.BaseWord == "go");
+
+        var def6 = await dict.LookupAsync("children");
+        Check("dict-lemma-irregular-children", def6 is not null && def6.BaseWord == "child");
+
+        var def7 = await dict.LookupAsync("running");
+        Check("dict-lemma-ing", def7 is not null && (def7.BaseWord == "run" || def7.Word == "running"));
     }
 
     private sealed class FakeProbe : IMediaProbe

@@ -53,6 +53,12 @@
                         <FontIcon Glyph="&#xE8C8;" FontFamily="Segoe Fluent Icons" />
                     </MenuFlyoutItem.Icon>
                 </MenuFlyoutItem>
+                <MenuFlyoutSeparator />
+                <MenuFlyoutItem Text="删除硬盘文件" Click="OnDeleteDiskFileClick">
+                    <MenuFlyoutItem.Icon>
+                        <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" Foreground="#FFEF4444" />
+                    </MenuFlyoutItem.Icon>
+                </MenuFlyoutItem>
             </MenuFlyout>
         </Button.ContextFlyout>
 

@@ -7,5 +7,7 @@ public class Library
     public string Name { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
 
+    public bool ShowOnHome { get; set; } = true;
+
     public List<LibraryFolder> Folders { get; set; } = new();
 }

@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -187,6 +188,25 @@ public sealed partial class PosterCard : UserControl
             Clipboard.SetContent(dp);
         }
         catch { }
+    }
+
+    private async void OnDeleteDiskFileClick(object sender, RoutedEventArgs e)
+    {
+        if (Item is null || Item.IsJellyfin || string.IsNullOrEmpty(Item.Path)) return;
+        var dialog = new ContentDialog
+        {
+            Title = "删除硬盘文件",
+            Content = $"确定要永久删除本地文件「{Item.FileName}」吗？\n\n路径：{Item.Path}\n\n此操作将直接删除硬盘上的文件且无法撤销！",
+            PrimaryButtonText = "永久删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
+        };
+        ThemeManager.ApplyToDialog(dialog);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var libVm = App.Services.Resolve<LibraryViewModel>();
+        await libVm.DeleteDiskFileAsync(Item);
     }
 }
 

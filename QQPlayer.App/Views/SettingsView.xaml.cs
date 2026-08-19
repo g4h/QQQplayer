@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -66,6 +67,8 @@ public sealed partial class SettingsView : Page
             SelectComboByTag(SkipBackwardCombo, _vm.SkipBackwardSeconds.ToString());
             SelectComboByTag(SkipForwardCombo, _vm.SkipForwardSeconds.ToString());
             AutoPlayNextSwitch.IsOn = _vm.AutoPlayNext;
+            SubtitleLookupSwitch.IsOn = _vm.EnableSubtitleWordLookup;
+            SubtitleAutoPauseSwitch.IsOn = _vm.SubtitleLookupAutoPause;
             RefreshSkinSelection(_vm.ThemeSkin);
 
             _vm.AddFolderRequested -= OnAddFolderRequested;
@@ -107,6 +110,68 @@ public sealed partial class SettingsView : Page
             await _vm.RemoveFolderAsync(folder);
             FoldersEmpty.Visibility = _vm.Folders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
+    }
+
+    private async void OnMoveFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: LibraryFolderViewModel folder }) return;
+
+        var targets = await _vm.GetOtherLibrariesAsync(folder.LibraryId);
+        var xamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot;
+        if (targets.Count == 0)
+        {
+            var empty = new ContentDialog
+            {
+                Title = "迁移到其他媒体库",
+                Content = "请先新建另一个媒体库，再迁移此文件夹。",
+                CloseButtonText = "确定",
+                XamlRoot = xamlRoot
+            };
+            ThemeManager.ApplyToDialog(empty);
+            await empty.ShowAsync();
+            return;
+        }
+
+        var name = System.IO.Path.GetFileName(folder.Path.TrimEnd('\\', '/'));
+        var combo = ThemeManager.CreateDialogComboBox();
+        var itemForeground = ThemeManager.GetBrush("TextPrimaryBrush", ThemeManager.CurrentSkin.TextPrimary);
+        foreach (var (id, libName) in targets)
+            combo.Items.Add(new ComboBoxItem { Content = libName, Tag = id, Foreground = itemForeground });
+        combo.SelectedIndex = 0;
+
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(ThemeManager.CreateDialogText($"将根目录「{name}」从「{folder.LibraryName}」迁移到："));
+        body.Children.Add(combo);
+        body.Children.Add(ThemeManager.CreateDialogText(
+            "文件仍留在原位置。缩略图、播放进度和续播记录会一起转到目标媒体库。",
+            secondary: true));
+
+        var dialog = new ContentDialog
+        {
+            Title = "迁移到其他媒体库",
+            Content = body,
+            PrimaryButtonText = "迁移",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = xamlRoot
+        };
+        ThemeManager.ApplyToDialog(dialog);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (combo.SelectedItem is not ComboBoxItem { Tag: int targetId }) return;
+
+        var error = await _vm.MoveFolderToLibraryAsync(folder, targetId);
+        FoldersEmpty.Visibility = _vm.Folders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (error is null) return;
+
+        var fail = new ContentDialog
+        {
+            Title = "无法迁移",
+            Content = error,
+            CloseButtonText = "确定",
+            XamlRoot = xamlRoot
+        };
+        ThemeManager.ApplyToDialog(fail);
+        await fail.ShowAsync();
     }
 
     private async Task PickFolderAsync()
@@ -227,6 +292,20 @@ public sealed partial class SettingsView : Page
         _vm.Save();
     }
 
+    private void OnSubtitleLookupToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading || _vm is null) return;
+        _vm.EnableSubtitleWordLookup = SubtitleLookupSwitch.IsOn;
+        _vm.Save();
+    }
+
+    private void OnSubtitleAutoPauseToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading || _vm is null) return;
+        _vm.SubtitleLookupAutoPause = SubtitleAutoPauseSwitch.IsOn;
+        _vm.Save();
+    }
+
     private void OnSkinTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string skinId } && _vm is not null)
@@ -243,9 +322,7 @@ public sealed partial class SettingsView : Page
             ["light_pure"] = (SkinCard_light_pure, SkinCheck_light_pure),
             ["light_warm"] = (SkinCard_light_warm, SkinCheck_light_warm),
             ["light_sky"] = (SkinCard_light_sky, SkinCheck_light_sky),
-            ["vivid_cyber"] = (SkinCard_vivid_cyber, SkinCheck_vivid_cyber),
             ["vivid_azure"] = (SkinCard_vivid_azure, SkinCheck_vivid_azure),
-            ["vivid_sunset"] = (SkinCard_vivid_sunset, SkinCheck_vivid_sunset),
         };
 
         foreach (var (key, (card, check)) in skinMap)

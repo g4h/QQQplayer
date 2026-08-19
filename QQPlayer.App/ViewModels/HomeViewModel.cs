@@ -18,6 +18,7 @@ public partial class LibraryCardViewModel : ObservableObject
     public double TotalDurationSeconds { get; init; }
     public bool IsJellyfin { get; init; }
     public string? JellyfinViewId { get; init; }
+    public bool ShowOnHome { get; init; } = true;
 
     public string IconGlyph => GetIconForName(Name, IsJellyfin);
 
@@ -267,7 +268,8 @@ public partial class HomeViewModel : ObservableObject
                     MediaCount = s.MediaCount,
                     FolderCount = s.FolderCount,
                     TotalDurationSeconds = s.TotalDurationSeconds,
-                    IsJellyfin = false
+                    IsJellyfin = false,
+                    ShowOnHome = s.ShowOnHome
                 });
 
                 if (s.ContinueWatching.Count > 0)
@@ -461,4 +463,12 @@ public partial class HomeViewModel : ObservableObject
 
     [RelayCommand]
     private void CreateLibrary() => MainWindow.Instance?.ShowCreateLibraryDialog();
+
+    [RelayCommand]
+    private async Task HideLibraryAsync(LibraryCardViewModel? card)
+    {
+        if (card is null || card.IsJellyfin || card.Id <= 0) return;
+        await _library.SetLibraryShowOnHomeAsync(card.Id, false);
+        await LoadAsync();
+    }
 }

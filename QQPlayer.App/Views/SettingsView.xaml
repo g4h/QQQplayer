@@ -44,6 +44,7 @@
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Spacing="3" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding Path=Path}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
@@ -51,7 +52,10 @@
                                         </StackPanel>
                                         <ToggleSwitch Grid.Column="1" Header="启用" IsOn="{Binding IsActive, Mode=TwoWay}" VerticalAlignment="Center" />
                                         <ToggleSwitch Grid.Column="2" Header="递归子目录" IsOn="{Binding Recursive, Mode=TwoWay}" VerticalAlignment="Center" />
-                                        <Button Grid.Column="3" Tag="{Binding}" Click="OnRemoveFolderClick" VerticalAlignment="Center" BorderThickness="0" Background="Transparent" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="移除文件夹">
+                                        <Button Grid.Column="3" Tag="{Binding}" Click="OnMoveFolderClick" VerticalAlignment="Center" BorderThickness="0" Background="Transparent" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="迁移到其他媒体库">
+                                            <FontIcon Glyph="&#xE8F4;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextSecondaryBrush}" />
+                                        </Button>
+                                        <Button Grid.Column="4" Tag="{Binding}" Click="OnRemoveFolderClick" VerticalAlignment="Center" BorderThickness="0" Background="Transparent" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" ToolTipService.ToolTip="移除文件夹">
                                             <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="#FFEF4444" />
                                         </Button>
                                     </Grid>
@@ -221,34 +225,15 @@
                             </VariableSizedWrapGrid>
                         </StackPanel>
 
-                        <!-- Section 2: Vivid & Vibrant Series (3) -->
+                        <!-- Section 2: Vivid & Vibrant Series (1) -->
                         <StackPanel Spacing="10" Margin="0,6,0,0">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <TextBlock Text="🌈 鲜艳浓郁系列" FontWeight="Bold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="🌊 鲜艳浓郁系列" FontWeight="Bold" FontSize="14" Foreground="{StaticResource TextPrimaryBrush}" />
                                 <TextBlock Text="（高饱和度、沉浸冲击视觉）" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
                             </StackPanel>
 
                             <VariableSizedWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="3" ItemWidth="270" ItemHeight="95">
-                                <!-- Skin 4: vivid_cyber -->
-                                <Border x:Name="SkinCard_vivid_cyber" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="vivid_cyber" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="38" Height="38" CornerRadius="19" Background="#381452" BorderBrush="#80FF007F" BorderThickness="1" VerticalAlignment="Center">
-                                            <Border Width="20" Height="20" CornerRadius="10" Background="#FF007F" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock Text="赛博霓光" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
-                                            <TextBlock Text="高能电竞霓光，洋红与幽紫" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                        <FontIcon x:Name="SkinCheck_vivid_cyber" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
-                                    </Grid>
-                                </Border>
-
-                                <!-- Skin 5: vivid_azure -->
+                                <!-- Skin: vivid_azure -->
                                 <Border x:Name="SkinCard_vivid_azure" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="vivid_azure" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
@@ -264,25 +249,6 @@
                                             <TextBlock Text="高饱和皇家深蓝，荧光青蓝" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <FontIcon x:Name="SkinCheck_vivid_azure" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
-                                    </Grid>
-                                </Border>
-
-                                <!-- Skin 6: vivid_sunset -->
-                                <Border x:Name="SkinCard_vivid_sunset" Margin="0,0,12,12" Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Tapped="OnSkinTapped" Tag="vivid_sunset" PointerEntered="OnSkinPointerEntered" PointerExited="OnSkinPointerExited">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="38" Height="38" CornerRadius="19" Background="#4A1523" BorderBrush="#80FF5722" BorderThickness="1" VerticalAlignment="Center">
-                                            <Border Width="20" Height="20" CornerRadius="10" Background="#FF5722" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock Text="赤霞落日" FontWeight="Bold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
-                                            <TextBlock Text="火烈珊瑚橙与深邃红酒霞光" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                        <FontIcon x:Name="SkinCheck_vivid_sunset" Grid.Column="2" Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
                                     </Grid>
                                 </Border>
                             </VariableSizedWrapGrid>
@@ -379,6 +345,48 @@
                                 OnContent="开启"
                                 OffContent="关闭"
                                 Toggled="OnAutoPlayNextToggled"
+                                VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- Subtitle Word Lookup (Hover definition) -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="字幕单词悬停查词 (英文即时释义)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="鼠标悬停在英文字幕单词上时，自动弹出音标、中文释义及发音朗读卡片" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="SubtitleLookupSwitch"
+                                OnContent="开启"
+                                OffContent="关闭"
+                                Toggled="OnSubtitleLookupToggled"
+                                VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- Subtitle Lookup Auto Pause -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="查词时自动暂停播放" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="鼠标移入字幕单词时自动暂停视频，移开或关闭释义卡片后自动恢复播放" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ToggleSwitch
+                                Grid.Column="1"
+                                x:Name="SubtitleAutoPauseSwitch"
+                                OnContent="开启"
+                                OffContent="关闭"
+                                Toggled="OnSubtitleAutoPauseToggled"
                                 VerticalAlignment="Center" />
                         </Grid>
 

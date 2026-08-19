@@ -18,7 +18,7 @@ public sealed class MpvPlayer : IDisposable
 {
     private readonly MpvInstance _mpv;
     private readonly ILogger? _logger;
-    private ulong _obsTimePos, _obsDuration, _obsPause, _obsEof;
+    private ulong _obsTimePos, _obsDuration, _obsPause, _obsEof, _obsSubText;
     private PlaybackState _state = PlaybackState.Idle;
     private double? _pendingSeek;
     private bool _endedFired;
@@ -33,6 +33,7 @@ public sealed class MpvPlayer : IDisposable
     public event Action<PlaybackEndedReason>? PlaybackEnded;
     public event Action<string>? LoadFailed;
     public event Action? FileReady;
+    public event Action<string>? SubtitleTextChanged;
 
     public MpvPlayer(MpvInstance mpv, ILogger? logger = null)
     {
@@ -85,6 +86,11 @@ public sealed class MpvPlayer : IDisposable
         _obsDuration = _mpv.Observe("duration", MpvNative.FORMAT_DOUBLE, c =>
         {
             if (c.Value is double d) DurationChanged?.Invoke(d);
+        });
+        _obsSubText = _mpv.Observe("sub-text", MpvNative.FORMAT_STRING, c =>
+        {
+            var text = c.Value as string ?? string.Empty;
+            SubtitleTextChanged?.Invoke(text);
         });
         _obsPause = _mpv.Observe("pause", MpvNative.FORMAT_FLAG, c =>
         {
@@ -258,6 +264,18 @@ public sealed class MpvPlayer : IDisposable
         try
         {
             _mpv.SetPropertyInt64("sub-margin-y", marginY);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>Toggles native mpv subtitle rendering visibility.</summary>
+    public void SetSubtitleVisibility(bool visible)
+    {
+        try
+        {
+            _mpv.SetPropertyFlag("sub-visibility", visible);
         }
         catch
         {

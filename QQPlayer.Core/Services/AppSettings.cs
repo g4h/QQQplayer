@@ -40,8 +40,17 @@ public sealed class AppSettings
     /// <summary>When true, automatically play the next video in the same directory upon reaching the end.</summary>
     public bool AutoPlayNext { get; set; } = true;
 
-    /// <summary>Selected UI color theme skin (light_pure | light_warm | light_sky | vivid_cyber | vivid_azure | vivid_sunset).</summary>
+    /// <summary>Selected UI color theme skin (light_pure | light_warm | light_sky | vivid_azure).</summary>
     public string ThemeSkin { get; set; } = "light_pure";
+
+    /// <summary>When true, hovering mouse over subtitle words displays dictionary definition cards.</summary>
+    public bool EnableSubtitleWordLookup { get; set; } = true;
+
+    /// <summary>When true, hovering over subtitle words temporarily pauses playback.</summary>
+    public bool SubtitleLookupAutoPause { get; set; } = true;
+
+    /// <summary>Font size for interactive subtitles (DIPs).</summary>
+    public int SubtitleFontSize { get; set; } = 22;
 
     public string JellyfinServerUrl { get; set; } = string.Empty;
     public string JellyfinUserName { get; set; } = string.Empty;

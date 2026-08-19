@@ -12,6 +12,7 @@ namespace QQPlayer.App.ViewModels;
 public partial class LibraryFolderViewModel : ObservableObject
 {
     public int Id { get; init; }
+    public int LibraryId { get; init; }
     public string Path { get; init; } = string.Empty;
     public string LibraryName { get; init; } = string.Empty;
 
@@ -79,6 +80,15 @@ public partial class SettingsViewModel : ObservableObject
     private string themeSkin = "light_pure";
 
     [ObservableProperty]
+    private bool enableSubtitleWordLookup = true;
+
+    [ObservableProperty]
+    private bool subtitleLookupAutoPause = true;
+
+    [ObservableProperty]
+    private int subtitleFontSize = 22;
+
+    [ObservableProperty]
     private string jellyfinServerUrl = string.Empty;
 
     [ObservableProperty]
@@ -125,6 +135,9 @@ public partial class SettingsViewModel : ObservableObject
         SkipForwardSeconds = settings.SkipForwardSeconds > 0 ? settings.SkipForwardSeconds : 10;
         AutoPlayNext = settings.AutoPlayNext;
         ThemeSkin = string.IsNullOrEmpty(settings.ThemeSkin) ? "light_pure" : settings.ThemeSkin;
+        EnableSubtitleWordLookup = settings.EnableSubtitleWordLookup;
+        SubtitleLookupAutoPause = settings.SubtitleLookupAutoPause;
+        SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 22;
         JellyfinServerUrl = settings.JellyfinServerUrl;
         JellyfinUserName = settings.JellyfinUserName;
         JellyfinIgnoreCert = settings.JellyfinIgnoreCertificateErrors;
@@ -153,6 +166,7 @@ public partial class SettingsViewModel : ObservableObject
                 var vm = new LibraryFolderViewModel
                 {
                     Id = f.Id,
+                    LibraryId = f.LibraryId,
                     Path = f.Path,
                     LibraryName = f.Library?.Name ?? string.Empty,
                     Recursive = f.Recursive,
@@ -200,6 +214,22 @@ public partial class SettingsViewModel : ObservableObject
         await LoadAsync();
     }
 
+    public async Task<List<(int Id, string Name)>> GetOtherLibrariesAsync(int sourceLibraryId)
+    {
+        var libraries = await _library.GetLibrariesAsync();
+        return libraries
+            .Where(l => l.Id != sourceLibraryId)
+            .Select(l => (l.Id, l.Name))
+            .ToList();
+    }
+
+    public async Task<string?> MoveFolderToLibraryAsync(LibraryFolderViewModel folder, int targetLibraryId)
+    {
+        var error = await _library.MoveRootFolderToLibraryAsync(folder.Id, targetLibraryId);
+        if (error is null) await LoadAsync();
+        return error;
+    }
+
     public async Task SetFolderRecursiveAsync(LibraryFolderViewModel folder, bool recursive)
     {
         await _library.SetFolderRecursiveAsync(folder.Id, recursive);
@@ -232,6 +262,9 @@ public partial class SettingsViewModel : ObservableObject
         settings.SkipForwardSeconds = SkipForwardSeconds > 0 ? SkipForwardSeconds : 10;
         settings.AutoPlayNext = AutoPlayNext;
         settings.ThemeSkin = ThemeSkin;
+        settings.EnableSubtitleWordLookup = EnableSubtitleWordLookup;
+        settings.SubtitleLookupAutoPause = SubtitleLookupAutoPause;
+        settings.SubtitleFontSize = SubtitleFontSize > 0 ? SubtitleFontSize : 22;
         _settingsStore.Save(settings);
 
         ThemeManager.ApplySkin(ThemeSkin);
@@ -239,6 +272,7 @@ public partial class SettingsViewModel : ObservableObject
         try
         {
             App.Services.Resolve<PlayerViewModel>()?.RefreshSkipSettings();
+            App.Services.Resolve<PlayerViewModel>()?.RefreshSubtitleSettings();
         }
         catch { }
 

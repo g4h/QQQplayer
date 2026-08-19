@@ -35,7 +35,8 @@ public sealed record LibrarySummary(
     int MediaCount,
     int FolderCount,
     double TotalDurationSeconds,
-    List<LibraryItem> ContinueWatching);
+    List<LibraryItem> ContinueWatching,
+    bool ShowOnHome = true);
 
 /// <summary>Summary of a favorited folder for display in Favorites or Home.</summary>
 public sealed record FavoriteFolderSummary(

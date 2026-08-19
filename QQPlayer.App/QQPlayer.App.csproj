@@ -16,6 +16,8 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- WinUI/WASDK ships every language pack; keep Chinese + English only. -->
+    <SatelliteResourceLanguages>en;en-US;en-GB;zh-Hans;zh-Hant;zh-CN;zh-TW</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="Assets\**">
@@ -35,4 +37,18 @@
     <ProjectReference Include="..\QQPlayer.Core\QQPlayer.Core.csproj" />
     <ProjectReference Include="..\QQPlayer.Playback\QQPlayer.Playback.csproj" />
   </ItemGroup>
+  <!-- SatelliteResourceLanguages does not always stop WinUI .mui copy; delete the rest after copy. -->
+  <Target Name="KeepOnlyChineseAndEnglishLocales" AfterTargets="CopyFilesToOutputDirectory;Publish">
+    <ItemGroup>
+      <_LocaleMui Include="$(OutputPath)*\*.mui" />
+      <_LocaleMui Include="$(OutputPath)publish\*\*.mui" />
+      <_LocaleMui Include="$(PublishDir)*\*.mui" Condition="'$(PublishDir)' != ''" />
+      <_KeepMui Include="$(OutputPath)zh-CN\*.mui;$(OutputPath)zh-TW\*.mui;$(OutputPath)en-us\*.mui;$(OutputPath)en-GB\*.mui;$(OutputPath)en-US\*.mui" />
+      <_KeepMui Include="$(OutputPath)publish\zh-CN\*.mui;$(OutputPath)publish\zh-TW\*.mui;$(OutputPath)publish\en-us\*.mui;$(OutputPath)publish\en-GB\*.mui;$(OutputPath)publish\en-US\*.mui" />
+      <_KeepMui Include="$(PublishDir)zh-CN\*.mui;$(PublishDir)zh-TW\*.mui;$(PublishDir)en-us\*.mui;$(PublishDir)en-GB\*.mui;$(PublishDir)en-US\*.mui" Condition="'$(PublishDir)' != ''" />
+      <_RemoveMui Include="@(_LocaleMui)" Exclude="@(_KeepMui)" />
+    </ItemGroup>
+    <Delete Files="@(_RemoveMui)" />
+    <RemoveDir Directories="@(_RemoveMui->'%(RootDir)%(Directory)')" />
+  </Target>
 </Project>

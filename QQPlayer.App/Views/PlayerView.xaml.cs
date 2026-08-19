@@ -14,11 +14,13 @@ namespace QQPlayer.App.Views;
 public sealed partial class PlayerView : Page
 {
     private bool _isLoaded;
+    private bool _isExiting;
     private PlayerViewModel _vm = null!;
     private VideoSurfaceHost _videoHost = null!;
     private FlashPlaybackEngine _flashEngine = null!;
     private PlayerOverlayWindow? _overlayWindow;
     private PlayerTopBarWindow? _topBarWindow;
+    private PlayerSubtitleOverlayWindow? _subtitleWindow;
     private readonly DispatcherTimer _hideTimer;
     private readonly DispatcherTimer _clickTimer;
 
@@ -37,6 +39,7 @@ public sealed partial class PlayerView : Page
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        _isExiting = false;
         _vm = App.Services.Resolve<PlayerViewModel>();
         _videoHost = App.Services.Resolve<VideoSurfaceHost>();
         _flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
@@ -72,6 +75,18 @@ public sealed partial class PlayerView : Page
         {
             _topBarWindow.Initialize(_vm, _videoHost.Hwnd);
             _topBarWindow.SetOwner(MainWindow.Instance!.Hwnd);
+        }
+
+        if (_subtitleWindow is null)
+        {
+            _subtitleWindow = new PlayerSubtitleOverlayWindow();
+            _subtitleWindow.Initialize(_vm);
+            _subtitleWindow.SetOwner(MainWindow.Instance!.Hwnd);
+        }
+        else
+        {
+            _subtitleWindow.Initialize(_vm);
+            _subtitleWindow.SetOwner(MainWindow.Instance!.Hwnd);
         }
 
         _vm.PropertyChanged -= OnVmPropertyChanged;
@@ -125,7 +140,7 @@ public sealed partial class PlayerView : Page
 
     private void OnFullscreenChanged()
     {
-        if (!_isLoaded || _vm?.HasMedia != true)
+        if (_isExiting || !_isLoaded || _vm?.HasMedia != true)
         {
             HideChrome();
             return;
@@ -135,7 +150,10 @@ public sealed partial class PlayerView : Page
         ResetChromeTimer();
     }
 
-    private void OnVideoHostSizeChanged(object sender, SizeChangedEventArgs e) => PositionVideo();
+    private void OnVideoHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_isExiting) PositionVideo();
+    }
 
     private void OnFullscreenRequested()
     {
@@ -165,17 +183,23 @@ public sealed partial class PlayerView : Page
 
     private async void OnBackToLibrary()
     {
+        if (_isExiting) return;
+        _isExiting = true;
         _clickTimer.Stop();
         _hideTimer.Stop();
         _overlayWindow?.HideOverlay();
         _topBarWindow?.HideOverlay();
+        _subtitleWindow?.HideOverlay();
         _videoHost?.Hide();
         FlashWebView.Visibility = Visibility.Collapsed;
+
         if (MainWindow.Instance?.IsFullscreen == true)
             MainWindow.Instance.ToggleFullscreen();
+
+        MainWindow.Instance?.NavigateToLibrary();
+
         await _flashEngine.StopAsync();
         await App.Services.Resolve<PlaybackManager>().StopAsync();
-        MainWindow.Instance?.NavigateToLibrary();
     }
 
     private void OnVideoClickWithCoords(int x, int y)
@@ -290,10 +314,12 @@ public sealed partial class PlayerView : Page
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = false;
+        _isExiting = false;
         _hideTimer.Stop();
         _clickTimer.Stop();
         _overlayWindow?.HideOverlay();
         _topBarWindow?.HideOverlay();
+        _subtitleWindow?.HideOverlay();
 
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.FullscreenRequested -= OnFullscreenRequested;
@@ -335,18 +361,12 @@ public sealed partial class PlayerView : Page
             or nameof(PlayerViewModel.ErrorMessage))
         {
             SyncEmptyState();
-            if (_isLoaded && _vm.HasMedia)
-            {
-                PositionVideo();
-                ResetChromeTimer();
-            }
-            else HideChrome();
         }
     }
 
     private void SyncEmptyState()
     {
-        var hasMedia = _isLoaded && _vm.HasMedia;
+        var hasMedia = !_isExiting && _isLoaded && _vm.HasMedia;
         LoadingState.Visibility = _vm.IsLoading && !_vm.HasError ? Visibility.Visible : Visibility.Collapsed;
         ErrorState.Visibility = _vm.HasError ? Visibility.Visible : Visibility.Collapsed;
 
@@ -356,6 +376,7 @@ public sealed partial class PlayerView : Page
             FlashWebView.Visibility = Visibility.Collapsed;
             _overlayWindow?.HideOverlay();
             _topBarWindow?.HideOverlay();
+            _subtitleWindow?.HideOverlay();
             _hideTimer.Stop();
         }
         else
@@ -381,7 +402,7 @@ public sealed partial class PlayerView : Page
         for (var i = 0; i < 30; i++)
         {
             await Task.Delay(50);
-            if (!_isLoaded || _vm?.HasMedia != true) return;
+            if (_isExiting || !_isLoaded || _vm?.HasMedia != true) return;
             var w = Root.ActualWidth > 0 ? Root.ActualWidth : VideoHost.ActualWidth;
             var h = Root.ActualHeight > 0 ? Root.ActualHeight : VideoHost.ActualHeight;
             if (w > 0 && h > 0)
@@ -394,11 +415,12 @@ public sealed partial class PlayerView : Page
 
     private void PositionVideo()
     {
-        if (!_isLoaded || _vm?.HasMedia != true)
+        if (_isExiting || !_isLoaded || _vm?.HasMedia != true)
         {
             _videoHost?.Hide();
             _overlayWindow?.HideOverlay();
             _topBarWindow?.HideOverlay();
+            _subtitleWindow?.HideOverlay();
             return;
         }
         var widthDip = Root.ActualWidth > 0 ? Root.ActualWidth : VideoHost.ActualWidth;
@@ -458,6 +480,24 @@ public sealed partial class PlayerView : Page
             var topScreenX = screen.X + (int)(16 * scale);
             var topScreenY = screen.Y + (int)(12 * scale);
             _topBarWindow?.PositionOverlay(topScreenX, topScreenY, topPixelW, topPixelH);
+        }
+
+        // 4. Floating interactive subtitle layer
+        var subWidthDip = Math.Min(1100, Math.Max(240, (int)widthDip - 40));
+        var subHeightDip = 110;
+        var subPixelW = (int)(subWidthDip * scale);
+        var subPixelH = (int)(subHeightDip * scale);
+        var subScreenX = screen.X + (videoPixelW - subPixelW) / 2;
+        var subScreenY = screen.Y + videoPixelH - subPixelH - (int)(92 * scale);
+        _subtitleWindow?.SetTopmost(isFullscreen);
+        _subtitleWindow?.PositionOverlay(subScreenX, subScreenY, subPixelW, subPixelH);
+        if (_vm?.HasMedia == true && _vm?.IsSubtitleLookupEnabled == true && !_vm.IsFlashActive && !string.IsNullOrWhiteSpace(_vm?.CurrentSubtitleText))
+        {
+            _subtitleWindow?.ShowOverlay();
+        }
+        else
+        {
+            _subtitleWindow?.HideOverlay();
         }
     }
 

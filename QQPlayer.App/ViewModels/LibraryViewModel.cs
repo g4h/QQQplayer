@@ -200,6 +200,15 @@ public partial class LibraryViewModel : ObservableObject
     private string scanStatus = string.Empty;
 
     [ObservableProperty]
+    private int scanDone;
+
+    [ObservableProperty]
+    private int scanTotal;
+
+    [ObservableProperty]
+    private string scanCurrentFile = string.Empty;
+
+    [ObservableProperty]
     private string searchText = string.Empty;
 
     [ObservableProperty]
@@ -238,7 +247,24 @@ public partial class LibraryViewModel : ObservableObject
             if (!IsJellyfin && CurrentLibraryId != 0) _ = LoadCurrentDirectoryAsync();
         });
         _library.ScanProgress += (done, total, current) => _dispatcher.TryEnqueue(() =>
-            ScanStatus = string.IsNullOrEmpty(current) ? string.Empty : $"正在扫描… {done}/{total}");
+        {
+            if (total > 0 && done < total)
+            {
+                IsScanning = true;
+                ScanDone = done;
+                ScanTotal = total;
+                ScanCurrentFile = System.IO.Path.GetFileName(current);
+                ScanStatus = $"正在分析媒体文件… 已扫描 {done} / 共 {total} 个文件";
+            }
+            else
+            {
+                IsScanning = false;
+                ScanDone = total;
+                ScanTotal = total;
+                ScanCurrentFile = string.Empty;
+                ScanStatus = string.Empty;
+            }
+        });
 
         _playback.MediaLoaded += (media, start) => _dispatcher.TryEnqueue(() =>
         {
@@ -721,6 +747,28 @@ public partial class LibraryViewModel : ObservableObject
         await LoadCurrentDirectoryAsync();
     }
 
+    public bool IsAtLibraryRoot => !IsJellyfin && string.IsNullOrEmpty(CurrentDirectory);
+
+    public async Task<List<(int Id, string Name)>> GetOtherLibrariesAsync()
+    {
+        var libraries = await _library.GetLibrariesAsync();
+        return libraries
+            .Where(l => l.Id != CurrentLibraryId)
+            .Select(l => (l.Id, l.Name))
+            .ToList();
+    }
+
+    public async Task<string?> MoveRootFolderToLibraryAsync(string path, int targetLibraryId)
+    {
+        if (string.IsNullOrEmpty(path) || CurrentLibraryId == 0) return "只能迁移媒体库根目录";
+        var folders = await _library.GetFoldersAsync(CurrentLibraryId);
+        var folder = folders.FirstOrDefault(f => f.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+        if (folder is null) return "只能迁移媒体库根目录";
+        var error = await _library.MoveRootFolderToLibraryAsync(folder.Id, targetLibraryId);
+        if (error is null) await LoadCurrentDirectoryAsync();
+        return error;
+    }
+
     public async Task DeleteDirectoryAsync(string path)
     {
         if (string.IsNullOrEmpty(path) || CurrentLibraryId == 0) return;
@@ -730,6 +778,36 @@ public partial class LibraryViewModel : ObservableObject
         {
             CurrentDirectory = string.Empty;
         }
+        await LoadCurrentDirectoryAsync();
+    }
+
+    public async Task DeleteDiskDirectoryAsync(string path)
+    {
+        if (string.IsNullOrEmpty(path) || CurrentLibraryId == 0) return;
+        if (_playback.CurrentMedia != null &&
+            (_playback.CurrentMedia.Path.Equals(path, StringComparison.OrdinalIgnoreCase) ||
+             _playback.CurrentMedia.Path.StartsWith(path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+        {
+            await _playback.StopAsync();
+        }
+        await _library.DeleteDiskDirectoryAsync(CurrentLibraryId, path);
+        if (CurrentDirectory.Equals(path, StringComparison.OrdinalIgnoreCase)
+            || CurrentDirectory.StartsWith(path.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            CurrentDirectory = string.Empty;
+        }
+        await LoadCurrentDirectoryAsync();
+    }
+
+    public async Task DeleteDiskFileAsync(LibraryItemViewModel item)
+    {
+        if (item is null || item.IsJellyfin || string.IsNullOrEmpty(item.Path)) return;
+        if (_playback.CurrentMedia != null &&
+            string.Equals(_playback.CurrentMedia.Path, item.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            await _playback.StopAsync();
+        }
+        await _library.DeleteDiskFileAsync(item.Path);
         await LoadCurrentDirectoryAsync();
     }
 

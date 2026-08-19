@@ -100,11 +100,52 @@ public partial class PlayerViewModel : ObservableObject
     [ObservableProperty]
     private int skipForwardSeconds = 10;
 
+    [ObservableProperty]
+    private string currentSubtitleText = string.Empty;
+
+    [ObservableProperty]
+    private bool isSubtitleLookupEnabled = true;
+
+    [ObservableProperty]
+    private bool subtitleLookupAutoPause = true;
+
+    [ObservableProperty]
+    private int subtitleFontSize = 22;
+
     public void RefreshSkipSettings()
     {
         var settings = _settingsStore.Load();
         SkipBackwardSeconds = settings.SkipBackwardSeconds > 0 ? settings.SkipBackwardSeconds : 10;
         SkipForwardSeconds = settings.SkipForwardSeconds > 0 ? settings.SkipForwardSeconds : 10;
+    }
+
+    public void RefreshSubtitleSettings()
+    {
+        var settings = _settingsStore.Load();
+        IsSubtitleLookupEnabled = settings.EnableSubtitleWordLookup;
+        SubtitleLookupAutoPause = settings.SubtitleLookupAutoPause;
+        SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 22;
+        _manager.SetSubtitleVisibility(!IsSubtitleLookupEnabled);
+    }
+
+    private bool _pausedForLookup;
+
+    public void OnSubtitleHoverStarted()
+    {
+        if (SubtitleLookupAutoPause && IsPlaying && !IsFlashActive)
+        {
+            _pausedForLookup = true;
+            _manager.Player.Pause();
+        }
+    }
+
+    public void OnSubtitleHoverEnded()
+    {
+        if (_pausedForLookup)
+        {
+            _pausedForLookup = false;
+            _manager.Player.Play();
+        }
     }
 
     public ObservableCollection<MediaTrack> AudioTracks { get; } = new();
@@ -125,6 +166,7 @@ public partial class PlayerViewModel : ObservableObject
         IsMuted = loadedSettings.IsMuted;
         _manager.SetMute(loadedSettings.IsMuted);
         RefreshSkipSettings();
+        RefreshSubtitleSettings();
 
         if (!HasNvidiaGpu)
         {
@@ -152,6 +194,7 @@ public partial class PlayerViewModel : ObservableObject
             Position = p;
         });
         _manager.DurationChanged += d => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) Duration = d; });
+        _manager.SubtitleTextChanged += text => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) CurrentSubtitleText = text; });
         _manager.PauseChanged += paused => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) IsPlaying = !paused; });
         _manager.MediaLoaded += (media, start) =>
         {
@@ -166,6 +209,7 @@ public partial class PlayerViewModel : ObservableObject
                 IsLoading = false;
                 HasError = false;
                 ErrorMessage = string.Empty;
+                CurrentSubtitleText = string.Empty;
             });
             _ = RefreshAdjacentAsync(media);
         };
@@ -174,6 +218,7 @@ public partial class PlayerViewModel : ObservableObject
             if (IsFlashActive) return;
             IsPlaying = false;
             IsLoading = false;
+            CurrentSubtitleText = string.Empty;
             if (reason == PlaybackEndedReason.Stopped)
             {
                 _currentPlayingMedia = null;

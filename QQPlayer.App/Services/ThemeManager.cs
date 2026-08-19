@@ -1,5 +1,6 @@
 using Windows.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
 namespace QQPlayer.App.Services;
@@ -102,26 +103,7 @@ public static class ThemeManager
             Color.FromArgb(255, 56, 189, 248),        // TextTertiary: #38BDF8
             "#0284C7", "#FFFFFF", "#D8EEFF"),
 
-        // ==================== 3 套鲜艳系列 (Vivid & Vibrant) ====================
-        new("vivid_cyber", "赛博霓光", "鲜艳系列", "极具视觉张力的电竞霓光，高饱和洋红与电波幽紫",
-            false,
-            Color.FromArgb(255, 26, 10, 38),          // Window: #1A0A26
-            Color.FromArgb(255, 38, 14, 56),          // NavPane: #260E38
-            Color.FromArgb(255, 82, 26, 120),         // NavBorder: #521A78
-            Color.FromArgb(255, 56, 20, 82),          // Card: #381452
-            Color.FromArgb(255, 78, 27, 115),         // CardHover: #4E1B73
-            Color.FromArgb(128, 255, 0, 127),         // CardBorder: #80FF007F
-            Color.FromArgb(255, 255, 0, 127),         // Accent: #FF007F
-            Color.FromArgb(255, 225, 29, 72),         // AccentHover: #E11D48
-            Color.FromArgb(255, 255, 77, 148),        // AccentLight: #FF4D94
-            Color.FromArgb(64, 255, 0, 127),          // AccentSubtle: #40FF007F
-            Color.FromArgb(128, 255, 0, 127),         // AccentSubtleBorder: #80FF007F
-            Color.FromArgb(230, 26, 10, 38),          // Overlay: #E61A0A26
-            Color.FromArgb(255, 255, 241, 242),       // TextPrimary: #FFF1F2
-            Color.FromArgb(255, 254, 205, 211),       // TextSecondary: #FECDD3
-            Color.FromArgb(255, 244, 114, 182),       // TextTertiary: #F472B6
-            "#FF007F", "#381452", "#1A0A26"),
-
+        // ==================== 1 套鲜艳浓郁系列 (Vivid & Vibrant) ====================
         new("vivid_azure", "蔚蓝深海", "鲜艳系列", "浓郁高饱和皇家深海蓝，耀眼荧光天蓝与深海幻影",
             false,
             Color.FromArgb(255, 6, 24, 54),           // Window: #061836
@@ -140,25 +122,6 @@ public static class ThemeManager
             Color.FromArgb(255, 186, 230, 253),       // TextSecondary: #BAE6FD
             Color.FromArgb(255, 56, 189, 248),        // TextTertiary: #38BDF8
             "#00D2FF", "#0D306B", "#061836"),
-
-        new("vivid_sunset", "赤霞落日", "鲜艳系列", "热烈奔放的落日晚霞，火烈珊瑚橙与深邃红酒酒红",
-            false,
-            Color.FromArgb(255, 38, 11, 18),          // Window: #260B12
-            Color.FromArgb(255, 54, 16, 26),          // NavPane: #36101A
-            Color.FromArgb(255, 102, 30, 48),         // NavBorder: #661E30
-            Color.FromArgb(255, 74, 21, 35),          // Card: #4A1523
-            Color.FromArgb(255, 97, 28, 46),          // CardHover: #611C2E
-            Color.FromArgb(128, 255, 87, 34),         // CardBorder: #80FF5722
-            Color.FromArgb(255, 255, 87, 34),         // Accent: #FF5722
-            Color.FromArgb(255, 230, 74, 25),         // AccentHover: #E64A19
-            Color.FromArgb(255, 255, 138, 101),       // AccentLight: #FF8A65
-            Color.FromArgb(64, 255, 87, 34),          // AccentSubtle: #40FF5722
-            Color.FromArgb(128, 255, 87, 34),         // AccentSubtleBorder: #80FF5722
-            Color.FromArgb(230, 38, 11, 18),          // Overlay: #E6260B12
-            Color.FromArgb(255, 255, 247, 237),       // TextPrimary: #FFF7ED
-            Color.FromArgb(255, 254, 215, 170),       // TextSecondary: #FED7AA
-            Color.FromArgb(255, 251, 146, 60),        // TextTertiary: #FB923C
-            "#FF5722", "#4A1523", "#260B12"),
     };
 
     public static ThemeSkinItem CurrentSkin { get; private set; } = AvailableSkins[0];
@@ -199,18 +162,118 @@ public static class ThemeManager
         SetOrUpdateBrush(res, "TextSecondaryBrush", skin.TextSecondary);
         SetOrUpdateBrush(res, "TextTertiaryBrush", skin.TextTertiary);
 
+        // Control Interactive States (Ensuring readable text on hover/pressed)
+        SetOrUpdateBrush(res, "ButtonForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ButtonForegroundPointerOver", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ButtonForegroundPressed", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ButtonForegroundDisabled", skin.TextTertiary);
+
+        SetOrUpdateBrush(res, "NavigationViewItemForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "NavigationViewItemForegroundPointerOver", skin.TextPrimary);
+        SetOrUpdateBrush(res, "NavigationViewItemForegroundPressed", skin.TextPrimary);
+        SetOrUpdateBrush(res, "NavigationViewItemForegroundSelected", skin.Accent);
+        SetOrUpdateBrush(res, "NavigationViewItemForegroundSelectedPointerOver", skin.AccentLight);
+
+        SetOrUpdateBrush(res, "ToggleButtonForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ToggleButtonForegroundPointerOver", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ToggleButtonForegroundPressed", skin.TextPrimary);
+
+        SetOrUpdateBrush(res, "HyperlinkButtonForeground", skin.Accent);
+        SetOrUpdateBrush(res, "HyperlinkButtonForegroundPointerOver", skin.AccentLight);
+
+        SetOrUpdateBrush(res, "ListViewItemForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ListViewItemForegroundPointerOver", skin.TextPrimary);
+
+        SetOrUpdateBrush(res, "MenuFlyoutItemForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "MenuFlyoutItemForegroundPointerOver", skin.TextPrimary);
+
+        SetOrUpdateBrush(res, "ContentDialogBackground", skin.CardBackground);
+        SetOrUpdateBrush(res, "ContentDialogForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ContentDialogBorderBrush", skin.CardBorder);
+        SetOrUpdateBrush(res, "ContentDialogSmokeFill", skin.OverlayBackground);
+        SetOrUpdateBrush(res, "ContentDialogTopOverlayBackground", skin.CardBackground);
+
+        SetOrUpdateBrush(res, "ComboBoxForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ComboBoxForegroundPointerOver", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ComboBoxForegroundPressed", skin.TextPrimary);
+        SetOrUpdateBrush(res, "ComboBoxForegroundDisabled", skin.TextTertiary);
+        SetOrUpdateBrush(res, "ComboBoxBackground", skin.CardBackground);
+        SetOrUpdateBrush(res, "ComboBoxBackgroundPointerOver", skin.CardHover);
+        SetOrUpdateBrush(res, "ComboBoxBorderBrush", skin.CardBorder);
+        SetOrUpdateBrush(res, "ComboBoxPlaceHolderForeground", skin.TextSecondary);
+        SetOrUpdateBrush(res, "ComboBoxDropDownBackground", skin.CardBackground);
+
+        SetOrUpdateBrush(res, "TextControlForeground", skin.TextPrimary);
+        SetOrUpdateBrush(res, "TextControlBackground", skin.CardBackground);
+        SetOrUpdateBrush(res, "TextControlBorderBrush", skin.CardBorder);
+        SetOrUpdateBrush(res, "TextControlPlaceholderForeground", skin.TextSecondary);
+
         SkinChanged?.Invoke(null, EventArgs.Empty);
+    }
+
+    public static ElementTheme DialogTheme => CurrentSkin.IsLight ? ElementTheme.Light : ElementTheme.Dark;
+
+    public static Brush GetBrush(string key, Color fallback)
+    {
+        if (Application.Current?.Resources.TryGetValue(key, out var value) == true && value is Brush brush)
+            return brush;
+        return new SolidColorBrush(fallback);
+    }
+
+    /// <summary>Aligns a dialog with the current skin so text stays readable on the dialog surface.</summary>
+    public static void ApplyToDialog(ContentDialog dialog)
+    {
+        dialog.RequestedTheme = DialogTheme;
+        dialog.Background = GetBrush("CardBackgroundBrush", CurrentSkin.CardBackground);
+        dialog.Foreground = GetBrush("TextPrimaryBrush", CurrentSkin.TextPrimary);
+        dialog.BorderBrush = GetBrush("CardBorderBrush", CurrentSkin.CardBorder);
+    }
+
+    public static TextBlock CreateDialogText(string text, bool secondary = false) => new()
+    {
+        Text = text,
+        TextWrapping = TextWrapping.Wrap,
+        FontSize = secondary ? 12 : 14,
+        Foreground = GetBrush(
+            secondary ? "TextSecondaryBrush" : "TextPrimaryBrush",
+            secondary ? CurrentSkin.TextSecondary : CurrentSkin.TextPrimary)
+    };
+
+    public static ComboBox CreateDialogComboBox()
+    {
+        var combo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 280,
+            RequestedTheme = DialogTheme,
+            Foreground = GetBrush("TextPrimaryBrush", CurrentSkin.TextPrimary),
+            Background = GetBrush("CardBackgroundBrush", CurrentSkin.CardBackground),
+            BorderBrush = GetBrush("CardBorderBrush", CurrentSkin.CardBorder)
+        };
+        return combo;
     }
 
     private static void SetOrUpdateBrush(ResourceDictionary res, string key, Color color)
     {
-        if (res.TryGetValue(key, out var existing) && existing is SolidColorBrush brush)
+        try
         {
-            brush.Color = color;
-        }
-        else
-        {
+            if (res.TryGetValue(key, out var existing) && existing is SolidColorBrush brush)
+            {
+                try
+                {
+                    brush.Color = color;
+                    return;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // Read-only / system brush from XamlControlsResources: replace in dictionary instead of mutating
+                }
+            }
             res[key] = new SolidColorBrush(color);
+        }
+        catch
+        {
+            // Suppress any other COM/WinRT dictionary lock errors
         }
     }
 }

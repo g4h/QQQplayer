@@ -43,6 +43,7 @@ public sealed class PlaybackManager : IDisposable
     public event Action<bool>? PauseChanged;
     public event Action<string>? ErrorOccurred;
     public event Action? FileReady;
+    public event Action<string>? SubtitleTextChanged;
 
     private double _lastKnownPosition;
     private double _lastKnownDuration;
@@ -65,6 +66,7 @@ public sealed class PlaybackManager : IDisposable
             _lastKnownDuration = d;
             DurationChanged?.Invoke(d);
         };
+        _player.SubtitleTextChanged += text => SubtitleTextChanged?.Invoke(text);
         _player.PauseChanged += p =>
         {
             PauseChanged?.Invoke(p);
@@ -287,6 +289,8 @@ public sealed class PlaybackManager : IDisposable
             }
         }, "History write on end failed for " + media.Path, () => PlaybackEnded?.Invoke(media, reason));
     }
+
+    public void SetSubtitleVisibility(bool visible) => _player.SetSubtitleVisibility(visible);
 
     public async Task FlushProgressAsync(CancellationToken ct = default)
     {

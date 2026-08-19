@@ -1,6 +1,9 @@
+using System.Diagnostics;
+using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using QQPlayer.App.Services;
 using QQPlayer.App.ViewModels;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -76,6 +79,7 @@ public sealed partial class LibraryView : Page
         _vm.OpenFileRequested += OnOpenFileRequested;
         _vm.ContentUpdated -= OnContentUpdated;
         _vm.ContentUpdated += OnContentUpdated;
+        UpdateScanBanner();
     }
 
     private void OnContentUpdated()
@@ -102,12 +106,11 @@ public sealed partial class LibraryView : Page
                 ApplyViewMode();
                 break;
             case nameof(LibraryViewModel.IsScanning):
-                ScanRing.IsActive = _vm.IsScanning;
-                ScanRing.Visibility = _vm.IsScanning ? Visibility.Visible : Visibility.Collapsed;
-                ScanText.Text = _vm.ScanStatus;
-                break;
             case nameof(LibraryViewModel.ScanStatus):
-                ScanText.Text = _vm.ScanStatus;
+            case nameof(LibraryViewModel.ScanDone):
+            case nameof(LibraryViewModel.ScanTotal):
+            case nameof(LibraryViewModel.ScanCurrentFile):
+                UpdateScanBanner();
                 break;
             case nameof(LibraryViewModel.Breadcrumb):
             case nameof(LibraryViewModel.CanGoUp):
@@ -116,6 +119,30 @@ public sealed partial class LibraryView : Page
             case nameof(LibraryViewModel.SearchText):
                 if (SearchBox.Text != _vm.SearchText) SearchBox.Text = _vm.SearchText;
                 break;
+        }
+    }
+
+    private void UpdateScanBanner()
+    {
+        if (_vm.IsScanning && _vm.ScanTotal > 0)
+        {
+            ScanBanner.Visibility = Visibility.Visible;
+            ScanBannerRing.IsActive = true;
+            ScanBannerProgressBar.Maximum = _vm.ScanTotal;
+            ScanBannerProgressBar.Value = _vm.ScanDone;
+            ScanBannerCountText.Text = $"已扫描 {_vm.ScanDone} / 共 {_vm.ScanTotal} 个文件";
+            ScanBannerFileName.Text = string.IsNullOrEmpty(_vm.ScanCurrentFile) ? string.Empty : $"当前：{_vm.ScanCurrentFile}";
+            ScanRing.IsActive = true;
+            ScanRing.Visibility = Visibility.Visible;
+            ScanText.Text = _vm.ScanStatus;
+        }
+        else
+        {
+            ScanBanner.Visibility = Visibility.Collapsed;
+            ScanBannerRing.IsActive = false;
+            ScanRing.IsActive = false;
+            ScanRing.Visibility = Visibility.Collapsed;
+            ScanText.Text = string.Empty;
         }
     }
 
@@ -264,12 +291,35 @@ public sealed partial class LibraryView : Page
         }
         var del = new MenuFlyoutItem
         {
-            Text = "删除",
+            Text = "从媒体库移除 (保留文件)",
             Tag = path,
             Icon = new FontIcon { Glyph = "\uE74D", FontFamily = new FontFamily("Segoe Fluent Icons") }
         };
         del.Click += OnDeleteFolderClick;
         flyout.Items.Add(del);
+
+        if (_vm.IsAtLibraryRoot)
+        {
+            var move = new MenuFlyoutItem
+            {
+                Text = "迁移到其他媒体库",
+                Tag = path,
+                Icon = new FontIcon { Glyph = "\uE8F4", FontFamily = new FontFamily("Segoe Fluent Icons") }
+            };
+            move.Click += OnMoveFolderClick;
+            flyout.Items.Add(move);
+        }
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var delDisk = new MenuFlyoutItem
+        {
+            Text = "删除硬盘文件夹",
+            Tag = path,
+            Icon = new FontIcon { Glyph = "\uE74D", FontFamily = new FontFamily("Segoe Fluent Icons"), Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 239, 68, 68)) }
+        };
+        delDisk.Click += OnDeleteDiskFolderClick;
+        flyout.Items.Add(delDisk);
     }
 
     private async void OnToggleFavoriteFolderClick(object sender, RoutedEventArgs e)
@@ -294,6 +344,68 @@ public sealed partial class LibraryView : Page
         await _vm.UnhideDirectoryAsync(path);
     }
 
+    private async void OnMoveFolderClick(object sender, RoutedEventArgs e)
+    {
+        var path = FolderPathFrom(sender);
+        if (path is null) return;
+
+        var targets = await _vm.GetOtherLibrariesAsync();
+        var xamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot;
+        if (targets.Count == 0)
+        {
+            var empty = new ContentDialog
+            {
+                Title = "迁移到其他媒体库",
+                Content = "请先新建另一个媒体库，再迁移此文件夹。",
+                CloseButtonText = "确定",
+                XamlRoot = xamlRoot
+            };
+            ThemeManager.ApplyToDialog(empty);
+            await empty.ShowAsync();
+            return;
+        }
+
+        var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+        var combo = ThemeManager.CreateDialogComboBox();
+        var itemForeground = ThemeManager.GetBrush("TextPrimaryBrush", ThemeManager.CurrentSkin.TextPrimary);
+        foreach (var (id, libName) in targets)
+            combo.Items.Add(new ComboBoxItem { Content = libName, Tag = id, Foreground = itemForeground });
+        combo.SelectedIndex = 0;
+
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(ThemeManager.CreateDialogText($"将根目录「{name}」迁移到："));
+        body.Children.Add(combo);
+        body.Children.Add(ThemeManager.CreateDialogText(
+            "文件仍留在原位置。缩略图、播放进度和续播记录会一起转到目标媒体库。",
+            secondary: true));
+
+        var dialog = new ContentDialog
+        {
+            Title = "迁移到其他媒体库",
+            Content = body,
+            PrimaryButtonText = "迁移",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = xamlRoot
+        };
+        ThemeManager.ApplyToDialog(dialog);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (combo.SelectedItem is not ComboBoxItem { Tag: int targetId }) return;
+
+        var error = await _vm.MoveRootFolderToLibraryAsync(path, targetId);
+        if (error is null) return;
+
+        var fail = new ContentDialog
+        {
+            Title = "无法迁移",
+            Content = error,
+            CloseButtonText = "确定",
+            XamlRoot = xamlRoot
+        };
+        ThemeManager.ApplyToDialog(fail);
+        await fail.ShowAsync();
+    }
+
     private async void OnDeleteFolderClick(object sender, RoutedEventArgs e)
     {
         var path = FolderPathFrom(sender);
@@ -301,15 +413,35 @@ public sealed partial class LibraryView : Page
         var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
         var dialog = new ContentDialog
         {
-            Title = "从媒体库删除",
-            Content = $"从媒体库移除「{name}」？磁盘上的文件不会删除。",
-            PrimaryButtonText = "删除",
+            Title = "从媒体库移除",
+            Content = $"确定要从媒体库移除「{name}」吗？\n\n磁盘上的本地文件将完整保留。",
+            PrimaryButtonText = "移除",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot
+            XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
         };
+        ThemeManager.ApplyToDialog(dialog);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         await _vm.DeleteDirectoryAsync(path);
+    }
+
+    private async void OnDeleteDiskFolderClick(object sender, RoutedEventArgs e)
+    {
+        var path = FolderPathFrom(sender);
+        if (path is null) return;
+        var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+        var dialog = new ContentDialog
+        {
+            Title = "删除硬盘文件夹",
+            Content = $"确定要永久删除文件夹「{name}」及其包含的所有本地文件吗？\n\n路径：{path}\n\n此操作将直接删除硬盘上的文件且无法撤销！",
+            PrimaryButtonText = "永久删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
+        };
+        ThemeManager.ApplyToDialog(dialog);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        await _vm.DeleteDiskDirectoryAsync(path);
     }
 
     private static string? FolderPathFrom(object sender)
@@ -322,6 +454,76 @@ public sealed partial class LibraryView : Page
             && !string.IsNullOrEmpty(path))
             return path;
         return null;
+    }
+
+    private static LibraryItemViewModel? FlatListItemFrom(object sender)
+    {
+        if (sender is MenuFlyoutItem item
+            && item.Parent is MenuFlyout flyout
+            && flyout.Target is FrameworkElement { Tag: LibraryItemViewModel model })
+            return model;
+        return null;
+    }
+
+    private void OnFlatListPlayClick(object sender, RoutedEventArgs e)
+    {
+        var item = FlatListItemFrom(sender);
+        if (item is not null) MainWindow.Instance?.PlayItem(item);
+    }
+
+    private void OnFlatListPlayFromStartClick(object sender, RoutedEventArgs e)
+    {
+        var item = FlatListItemFrom(sender);
+        if (item is not null) MainWindow.Instance?.PlayPath(item.Path);
+    }
+
+    private async void OnFlatListToggleWatchedClick(object sender, RoutedEventArgs e)
+    {
+        var item = FlatListItemFrom(sender);
+        if (item is not null) await _vm.ToggleItemWatchedAsync(item);
+    }
+
+    private void OnFlatListOpenInExplorerClick(object sender, RoutedEventArgs e)
+    {
+        var item = FlatListItemFrom(sender);
+        if (item is null || string.IsNullOrEmpty(item.Path)) return;
+        try
+        {
+            if (File.Exists(item.Path))
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{item.Path}\"") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void OnFlatListCopyPathClick(object sender, RoutedEventArgs e)
+    {
+        var item = FlatListItemFrom(sender);
+        if (item is null || string.IsNullOrEmpty(item.Path)) return;
+        try
+        {
+            var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            dp.SetText(item.Path);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+        }
+        catch { }
+    }
+
+    private async void OnFlatListDeleteDiskFileClick(object sender, RoutedEventArgs e)
+    {
+        var item = FlatListItemFrom(sender);
+        if (item is null || item.IsJellyfin || string.IsNullOrEmpty(item.Path)) return;
+        var dialog = new ContentDialog
+        {
+            Title = "删除硬盘文件",
+            Content = $"确定要永久删除本地文件「{item.FileName}」吗？\n\n路径：{item.Path}\n\n此操作将直接删除硬盘上的文件且无法撤销！",
+            PrimaryButtonText = "永久删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
+        };
+        ThemeManager.ApplyToDialog(dialog);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        await _vm.DeleteDiskFileAsync(item);
     }
 
     private async void OnBreadcrumbClick(object sender, RoutedEventArgs e)

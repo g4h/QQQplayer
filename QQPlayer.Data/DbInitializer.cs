@@ -18,6 +18,7 @@ public static class DbInitializer
         EnsureHiddenFolderTable(db);
         EnsureFavoriteFolderTable(db);
         EnsureMediaPathKey(db);
+        EnsureLibraryShowOnHome(db);
 
         // Ensure a writable WAL file exists next to the db (SQLite PRAGMA).
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
@@ -95,6 +96,18 @@ public static class DbInitializer
                 (SELECT MIN(Id) FROM MediaFile WHERE PathKey <> '' GROUP BY PathKey);
             """);
         db.Database.ExecuteSqlRaw("CREATE UNIQUE INDEX IF NOT EXISTS IX_MediaFile_PathKey ON MediaFile(PathKey)");
+    }
+
+    private static void EnsureLibraryShowOnHome(QplayerDbContext db)
+    {
+        try
+        {
+            db.Database.ExecuteSqlRaw("ALTER TABLE Library ADD COLUMN ShowOnHome INTEGER NOT NULL DEFAULT 1");
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 1)
+        {
+            // Column already exists.
+        }
     }
 
     /// <summary>Fills LibraryId / Directory on rows created before those columns existed.</summary>

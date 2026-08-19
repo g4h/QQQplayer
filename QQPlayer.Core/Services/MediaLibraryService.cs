@@ -52,10 +52,15 @@ public sealed class MediaLibraryService : IAsyncDisposable
     }
 
     /// <summary>Returns summary metrics and continue-watching rows grouped for each library.</summary>
-    public async Task<List<LibrarySummary>> GetLibrarySummariesWithContinueWatchingAsync(int continueWatchingTake = 12, CancellationToken ct = default)
+    public async Task<List<LibrarySummary>> GetLibrarySummariesWithContinueWatchingAsync(int continueWatchingTake = 12, bool onlyVisibleOnHome = true, CancellationToken ct = default)
     {
         await using var db = _dbFactory();
-        var libraries = await db.Libraries.AsNoTracking().Include(l => l.Folders).OrderBy(l => l.Id).ToListAsync(ct);
+        var query = db.Libraries.AsNoTracking().Include(l => l.Folders).AsQueryable();
+        if (onlyVisibleOnHome)
+        {
+            query = query.Where(l => l.ShowOnHome);
+        }
+        var libraries = await query.OrderBy(l => l.Id).ToListAsync(ct);
         if (libraries.Count == 0) return new List<LibrarySummary>();
 
         var allActiveFolders = await db.LibraryFolders.AsNoTracking().Where(f => f.IsActive).ToListAsync(ct);
@@ -112,8 +117,19 @@ public sealed class MediaLibraryService : IAsyncDisposable
                 stat?.Count ?? 0,
                 lib.Folders?.Count ?? 0,
                 stat?.TotalDuration ?? 0,
-                continueWatching ?? new List<LibraryItem>());
+                continueWatching ?? new List<LibraryItem>(),
+                lib.ShowOnHome);
         }).ToList();
+    }
+
+    public async Task SetLibraryShowOnHomeAsync(int id, bool showOnHome, CancellationToken ct = default)
+    {
+        await using var db = _dbFactory();
+        var library = await db.Libraries.FindAsync(new object?[] { id }, ct);
+        if (library is null) return;
+        library.ShowOnHome = showOnHome;
+        await db.SaveChangesAsync(ct);
+        NotifyLibraryChanged();
     }
 
     public async Task<Library?> AddLibraryAsync(string name, CancellationToken ct = default)
@@ -299,6 +315,100 @@ public sealed class MediaLibraryService : IAsyncDisposable
         if (folder.IsActive) await StartWatcherAsync(folder, ct);
     }
 
+    /// <summary>
+    /// Moves a library root folder to another library. Disk files stay put; media rows
+    /// keep the same Id so thumbnails, playback history and continue-watching follow.
+    /// </summary>
+    /// <returns>Null on success; otherwise a user-facing error message.</returns>
+    public async Task<string?> MoveRootFolderToLibraryAsync(int folderId, int targetLibraryId, CancellationToken ct = default)
+    {
+        if (folderId <= 0 || targetLibraryId <= 0) return "参数无效";
+
+        await using var db = _dbFactory();
+        var folder = await db.LibraryFolders.FirstOrDefaultAsync(x => x.Id == folderId, ct);
+        if (folder is null) return "找不到要迁移的根目录";
+        if (folder.LibraryId == targetLibraryId) return "该文件夹已在目标媒体库中";
+
+        var targetExists = await db.Libraries.AsNoTracking().AnyAsync(x => x.Id == targetLibraryId, ct);
+        if (!targetExists) return "找不到目标媒体库";
+
+        var others = await db.LibraryFolders.AsNoTracking().Where(x => x.Id != folderId).ToListAsync(ct);
+        if (others.Any(x => x.LibraryId == targetLibraryId &&
+                            x.Path.Equals(folder.Path, StringComparison.OrdinalIgnoreCase)))
+            return "目标媒体库已包含相同路径的文件夹";
+        if (others.Any(x => x.LibraryId != targetLibraryId &&
+                            FolderScopesOverlap(x.Path, x.Recursive, folder.Path, folder.Recursive)))
+            return "该文件夹与其他媒体库的目录重叠，无法迁移";
+
+        var sourceLibraryId = folder.LibraryId;
+        var folderNorm = NormalizeDirectory(folder.Path);
+        var prefix = folderNorm.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
+
+        var media = await db.MediaFiles
+            .Where(x => x.LibraryFolderId == folderId ||
+                        (x.LibraryId == sourceLibraryId && (x.Path.StartsWith(prefix) || x.Directory == folderNorm)))
+            .ToListAsync(ct);
+        foreach (var item in media)
+        {
+            item.LibraryId = targetLibraryId;
+            item.LibraryFolderId = folder.Id;
+        }
+
+        ReassignPathRows(
+            await db.FavoriteFolders.ToListAsync(ct),
+            sourceLibraryId, targetLibraryId, folderNorm, prefix,
+            x => x.LibraryId, x => x.Path,
+            (x, id) => x.LibraryId = id,
+            x => { db.FavoriteFolders.Remove(x); });
+
+        ReassignPathRows(
+            await db.HiddenFolders.ToListAsync(ct),
+            sourceLibraryId, targetLibraryId, folderNorm, prefix,
+            x => x.LibraryId, x => x.Path,
+            (x, id) => x.LibraryId = id,
+            x => { db.HiddenFolders.Remove(x); });
+
+        folder.LibraryId = targetLibraryId;
+        await db.SaveChangesAsync(ct);
+
+        StopWatcher(folder.Id);
+        if (folder.IsActive) await StartWatcherAsync(folder, ct);
+
+        _logger?.LogInformation(
+            "Moved library folder {Path} from library {From} to {To} ({Count} files)",
+            folder.Path, sourceLibraryId, targetLibraryId, media.Count);
+        NotifyLibraryChanged();
+        return null;
+    }
+
+    private static void ReassignPathRows<T>(
+        List<T> rows,
+        int sourceLibraryId,
+        int targetLibraryId,
+        string folderNorm,
+        string prefix,
+        Func<T, int> getLibraryId,
+        Func<T, string> getPath,
+        Action<T, int> setLibraryId,
+        Action<T> remove)
+    {
+        var targetPaths = rows
+            .Where(x => getLibraryId(x) == targetLibraryId)
+            .Select(getPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var row in rows)
+        {
+            if (getLibraryId(row) != sourceLibraryId) continue;
+            var path = getPath(row);
+            if (!path.Equals(folderNorm, StringComparison.OrdinalIgnoreCase) &&
+                !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (targetPaths.Contains(path)) remove(row);
+            else setLibraryId(row, targetLibraryId);
+        }
+    }
+
     // ---------- Hidden folders ----------
 
     public async Task<List<HiddenFolder>> GetHiddenFoldersAsync(int libraryId = 0, CancellationToken ct = default)
@@ -384,6 +494,43 @@ public sealed class MediaLibraryService : IAsyncDisposable
         {
             _thumbnails.DeleteCacheFiles(mediaIds);
         }
+        NotifyLibraryChanged();
+    }
+
+    /// <summary>Deletes a folder and all its contents from disk, and purges it from the library.</summary>
+    public async Task DeleteDiskDirectoryAsync(int libraryId, string path, CancellationToken ct = default)
+    {
+        if (Directory.Exists(path))
+        {
+            try
+            {
+                Directory.Delete(path, true);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to delete directory from disk: {Path}", path);
+                throw;
+            }
+        }
+        await RemoveDirectoryFromLibraryAsync(libraryId, path, ct);
+    }
+
+    /// <summary>Deletes a media file from disk, and removes it from the library database and cache.</summary>
+    public async Task DeleteDiskFileAsync(string path, CancellationToken ct = default)
+    {
+        if (File.Exists(path))
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to delete file from disk: {Path}", path);
+                throw;
+            }
+        }
+        await RemoveFileAsync(path, ct);
         NotifyLibraryChanged();
     }
 
@@ -928,7 +1075,14 @@ public sealed class MediaLibraryService : IAsyncDisposable
     /// <summary>Full rescan of every active library folder (probe + thumbnail pass).</summary>
     public async Task RescanLibraryAsync(CancellationToken ct = default)
     {
-        await _scanGate.WaitAsync(ct);
+        try
+        {
+            await _scanGate.WaitAsync(ct);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
         try
         {
             await using var db = _dbFactory();
@@ -940,14 +1094,21 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
         finally
         {
-            _scanGate.Release();
+            try { _scanGate.Release(); } catch { }
         }
     }
 
     /// <summary>Rescan a single folder (used after watcher events / settings changes).</summary>
     public async Task RescanFolderAsync(int libraryFolderId, CancellationToken ct = default)
     {
-        await _scanGate.WaitAsync(ct);
+        try
+        {
+            await _scanGate.WaitAsync(ct);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
         try
         {
             await using var db = _dbFactory();
@@ -958,7 +1119,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
         }
         finally
         {
-            _scanGate.Release();
+            try { _scanGate.Release(); } catch { }
         }
     }
 
@@ -982,12 +1143,16 @@ public sealed class MediaLibraryService : IAsyncDisposable
                 .ToList();
             if (toProbe.Count > 0)
             {
+                var probeDone = 0;
+                ScanProgress?.Invoke(0, toProbe.Count, toProbe[0]);
                 await Parallel.ForEachAsync(toProbe,
                     new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct },
                     async (f, token) =>
                     {
                         var result = await _probe.ProbeAsync(f, token);
                         if (result is not null) lock (probeResults) probeResults[f] = result;
+                        var curDone = Interlocked.Increment(ref probeDone);
+                        ScanProgress?.Invoke(curDone, toProbe.Count, f);
                     });
             }
         }

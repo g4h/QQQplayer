@@ -105,6 +105,20 @@
                                     PointerExited="OnCardPointerExited"
                                     Tapped="OnLibraryCardTapped"
                                     Tag="{x:Bind}">
+                                    <Border.ContextFlyout>
+                                        <MenuFlyout>
+                                            <MenuFlyoutItem Text="不在首页显示" Click="OnHideLibraryClick">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xED1A;" FontFamily="Segoe Fluent Icons" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                            <MenuFlyoutItem Text="进入媒体库" Click="OnEnterLibraryClick">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                        </MenuFlyout>
+                                    </Border.ContextFlyout>
                                     <Grid ColumnSpacing="14">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />

@@ -34,6 +34,9 @@ public sealed class VideoSurfaceHost : IDisposable
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_HIDEWINDOW = 0x0080;
+    private const int SW_HIDE = 0;
+    private const int SW_SHOWNOACTIVATE = 4;
     private const int GWL_WNDPROC = -4;
     private const int GWLP_HWNDPARENT = -8;
 
@@ -95,8 +98,8 @@ public sealed class VideoSurfaceHost : IDisposable
         _baseProc = GetWindowLongPtr(_video, GWL_WNDPROC);
         _ = SetWindowLongPtr(_video, GWL_WNDPROC, Marshal.GetFunctionPointerForDelegate(_proc));
 
-        // Start offscreen so a not-yet-positioned window is never visible at (0,0).
-        SetWindowPos(_video, IntPtr.Zero, -32000, -32000, 640, 360, SWP_NOZORDER | SWP_NOACTIVATE);
+        // Start offscreen and hidden so a not-yet-positioned window is never visible at (0,0).
+        SetWindowPos(_video, IntPtr.Zero, -32000, -32000, 640, 360, SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
 
     public void Attach(MpvPlayer player)
@@ -125,15 +128,16 @@ public sealed class VideoSurfaceHost : IDisposable
     public void Show()
     {
         if (_video == IntPtr.Zero || _visible) return;
-        ShowWindow(_video, 5);
+        ShowWindow(_video, SW_SHOWNOACTIVATE);
         _visible = true;
     }
 
-    /// <summary>Moves offscreen (hiding would invalidate mpv's swapchain → black box).</summary>
+    /// <summary>Instantly hides the video window.</summary>
     public void Hide()
     {
         if (_video == IntPtr.Zero) return;
-        SetWindowPos(_video, IntPtr.Zero, -32000, -32000, 640, 360, SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(_video, SW_HIDE);
+        SetWindowPos(_video, IntPtr.Zero, -32000, -32000, 640, 360, SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
         _visible = false;
         _x = _y = _w = _h = int.MinValue;
     }

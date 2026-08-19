@@ -124,7 +124,10 @@ public partial class App : Application
         _ = RestoreLibraryAsync(library, thumbnails);
 
         // ---- Services ----
+        var dictionaryService = new DictionaryService(Logger);
         var flashEngine = new FlashPlaybackEngine(history, Logger);
+        Services.Register<IDictionaryService>(() => dictionaryService);
+        Services.Register(() => dictionaryService);
         Services.Register(() => loggerFactory);
         Services.Register(() => settingsStore);
         Services.Register(() => history);

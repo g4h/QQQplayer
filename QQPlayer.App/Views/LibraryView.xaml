@@ -12,6 +12,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -81,8 +82,88 @@
             </StackPanel>
         </Grid>
 
+        <!-- Top Scan Progress Banner Card -->
+        <Border
+            x:Name="ScanBanner"
+            Grid.Row="1"
+            Visibility="Collapsed"
+            Background="{StaticResource CardBackgroundBrush}"
+            BorderBrush="{StaticResource CardBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="{StaticResource CardCornerRadius}"
+            Padding="16,12">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Progress Ring Icon -->
+                <Border
+                    Width="36" Height="36"
+                    Background="{StaticResource AccentSubtleBrush}"
+                    BorderBrush="{StaticResource AccentSubtleBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="18"
+                    VerticalAlignment="Center">
+                    <ProgressRing
+                        x:Name="ScanBannerRing"
+                        Width="18" Height="18"
+                        IsActive="False"
+                        Foreground="{StaticResource AccentBrush}"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center" />
+                </Border>
+
+                <!-- Center: Title, File Name & Progress Bar -->
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="5">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock
+                            Text="正在扫描与分析媒体文件…"
+                            FontSize="13"
+                            FontWeight="SemiBold"
+                            Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock
+                            x:Name="ScanBannerFileName"
+                            FontSize="12"
+                            Foreground="{StaticResource TextSecondaryBrush}"
+                            TextTrimming="CharacterEllipsis"
+                            MaxLines="1" />
+                    </StackPanel>
+                    <ProgressBar
+                        x:Name="ScanBannerProgressBar"
+                        Height="4"
+                        Minimum="0"
+                        Maximum="100"
+                        Value="0"
+                        Foreground="{StaticResource AccentBrush}"
+                        Background="#26FFFFFF"
+                        CornerRadius="2" />
+                </StackPanel>
+
+                <!-- Right: Stats Counter Badge -->
+                <Border
+                    Grid.Column="2"
+                    Background="{StaticResource AccentSubtleBrush}"
+                    BorderBrush="{StaticResource AccentSubtleBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,6"
+                    VerticalAlignment="Center">
+                    <TextBlock
+                        x:Name="ScanBannerCountText"
+                        Text="已扫描 0 / 共 0 个文件"
+                        FontSize="12"
+                        FontWeight="Bold"
+                        Foreground="{StaticResource AccentLightBrush}"
+                        VerticalAlignment="Center" />
+                </Border>
+            </Grid>
+        </Border>
+
         <!-- Breadcrumb Navigation Pills -->
-        <Grid Grid.Row="1" ColumnSpacing="8">
+        <Grid Grid.Row="2" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -123,7 +204,7 @@
         </Grid>
 
         <!-- Continue watching Shelf -->
-        <StackPanel Grid.Row="2" x:Name="ContinuePanel" Visibility="Collapsed" Spacing="10">
+        <StackPanel Grid.Row="3" x:Name="ContinuePanel" Visibility="Collapsed" Spacing="10">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Border Background="#1AF59E0B" BorderBrush="#33F59E0B" BorderThickness="1" CornerRadius="10" Padding="6,2">
                     <TextBlock Text="🔥 继续观看" FontWeight="Bold" FontSize="11" Foreground="#FFF59E0B" />
@@ -155,7 +236,7 @@
 
         <!-- Main Content Area (Directories + Videos) -->
         <ScrollViewer
-            Grid.Row="3"
+            Grid.Row="4"
             x:Name="LibraryScroller"
             HorizontalScrollMode="Disabled"
             HorizontalScrollBarVisibility="Disabled"
@@ -282,6 +363,42 @@
                                 BorderThickness="1"
                                 CornerRadius="{StaticResource DefaultCornerRadius}"
                                 Padding="14,10">
+                                <Button.ContextFlyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="播放" Click="OnFlatListPlayClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE768;" FontFamily="Segoe Fluent Icons" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="从头开始播放" Click="OnFlatListPlayFromStartClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE72C;" FontFamily="Segoe Fluent Icons" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="标记为已看 / 未看" Click="OnFlatListToggleWatchedClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE73E;" FontFamily="Segoe Fluent Icons" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="在文件资源管理器中定位" Click="OnFlatListOpenInExplorerClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xEC50;" FontFamily="Segoe Fluent Icons" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="复制文件路径" Click="OnFlatListCopyPathClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE8C8;" FontFamily="Segoe Fluent Icons" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="删除硬盘文件" Click="OnFlatListDeleteDiskFileClick">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE74D;" FontFamily="Segoe Fluent Icons" Foreground="#FFEF4444" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Button.ContextFlyout>
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -313,7 +430,7 @@
         </ScrollViewer>
 
         <!-- Empty State -->
-        <Grid Grid.Row="3" x:Name="EmptyState" Visibility="Collapsed" Margin="0,32,0,0">
+        <Grid Grid.Row="4" x:Name="EmptyState" Visibility="Collapsed" Margin="0,32,0,0">
             <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="40,32" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="360">
                     <Border Background="{StaticResource AccentSubtleBrush}" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
@@ -332,7 +449,7 @@
         </Grid>
 
         <!-- Error State -->
-        <Grid Grid.Row="3" x:Name="ErrorState" Visibility="Collapsed" Margin="0,32,0,0">
+        <Grid Grid.Row="4" x:Name="ErrorState" Visibility="Collapsed" Margin="0,32,0,0">
             <Border Background="{StaticResource CardBackgroundBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="{StaticResource OverlayCornerRadius}" Padding="40,32" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="400">
                     <Border Background="#26EF4444" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
