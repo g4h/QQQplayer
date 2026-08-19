@@ -3,10 +3,8 @@ using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 using QQPlayer.Core.Services;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -25,15 +23,10 @@ public sealed partial class InteractiveSubtitleControl : UserControl
     private string _currentWord = string.Empty;
     private string? _currentAudioUrl;
     private bool _pausedForLookup;
+    private bool _isHoveringWord;
+    private bool _isHoveringCard;
     private CancellationTokenSource? _lookupCts;
-
-    private readonly Flyout _wordCardFlyout = new();
-    private readonly TextBlock _flyoutWordText = new() { FontSize = 16, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Colors.White) };
-    private readonly Border _flyoutBaseBadge = new() { Background = new SolidColorBrush(ColorHelper.FromArgb(0x33, 0x63, 0x66, 0xF1)), CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 2, 6, 2), Visibility = Visibility.Collapsed };
-    private readonly TextBlock _flyoutBaseText = new() { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(ColorHelper.FromArgb(0xFF, 0x81, 0x8C, 0xF8)) };
-    private readonly TextBlock _flyoutPhoneticText = new() { FontSize = 12, Foreground = new SolidColorBrush(ColorHelper.FromArgb(0xFF, 0xA1, 0xA1, 0xAA)) };
-    private readonly TextBlock _flyoutTranslationText = new() { FontSize = 13, Foreground = new SolidColorBrush(ColorHelper.FromArgb(0xFF, 0xF4, 0xF4, 0xF5)), TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
-    private readonly ProgressBar _flyoutLoadingBar = new() { IsIndeterminate = true, Height = 2, Visibility = Visibility.Collapsed };
+    private readonly DispatcherTimer _leaveTimer;
 
     public event Action? PauseRequested;
     public event Action? ResumeRequested;
@@ -81,67 +74,8 @@ public sealed partial class InteractiveSubtitleControl : UserControl
     public InteractiveSubtitleControl()
     {
         InitializeComponent();
-        BuildFlyout();
-        _wordCardFlyout.Closed += OnFlyoutClosed;
-    }
-
-    private void BuildFlyout()
-    {
-        _wordCardFlyout.Placement = FlyoutPlacementMode.Top;
-
-        var style = new Style(typeof(FlyoutPresenter));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(ColorHelper.FromArgb(0xF2, 0x1E, 0x29, 0x3B))));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(ColorHelper.FromArgb(0x4D, 0xFF, 0xFF, 0xFF))));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
-        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(12)));
-        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(16, 12, 16, 12)));
-        style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 380.0));
-        style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 240.0));
-        _wordCardFlyout.FlyoutPresenterStyle = style;
-
-        var root = new StackPanel { Spacing = 8 };
-
-        var headerGrid = new Grid { ColumnSpacing = 8 };
-        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var leftStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        titleRow.Children.Add(_flyoutWordText);
-        _flyoutBaseBadge.Child = _flyoutBaseText;
-        titleRow.Children.Add(_flyoutBaseBadge);
-        leftStack.Children.Add(titleRow);
-        leftStack.Children.Add(_flyoutPhoneticText);
-        Grid.SetColumn(leftStack, 0);
-        headerGrid.Children.Add(leftStack);
-
-        var speakBtn = new Button
-        {
-            Width = 32,
-            Height = 32,
-            Padding = new Thickness(0),
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(16),
-            Background = new SolidColorBrush(ColorHelper.FromArgb(0x1A, 0xFF, 0xFF, 0xFF)),
-            Content = new FontIcon
-            {
-                Glyph = "\uE767",
-                FontFamily = new FontFamily("Segoe Fluent Icons"),
-                FontSize = 14,
-                Foreground = new SolidColorBrush(ColorHelper.FromArgb(0xFF, 0x60, 0xA5, 0xFA))
-            }
-        };
-        ToolTipService.SetToolTip(speakBtn, "朗读发音");
-        speakBtn.Click += OnSpeakClick;
-        Grid.SetColumn(speakBtn, 1);
-        headerGrid.Children.Add(speakBtn);
-
-        root.Children.Add(headerGrid);
-        root.Children.Add(new Rectangle { Height = 1, Fill = new SolidColorBrush(ColorHelper.FromArgb(0x26, 0xFF, 0xFF, 0xFF)) });
-        root.Children.Add(_flyoutTranslationText);
-        root.Children.Add(_flyoutLoadingBar);
-
-        _wordCardFlyout.Content = root;
+        _leaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+        _leaveTimer.Tick += OnLeaveTimerTick;
     }
 
     private void EnsureServices()
@@ -166,6 +100,7 @@ public sealed partial class InteractiveSubtitleControl : UserControl
         if (string.IsNullOrWhiteSpace(text))
         {
             SubtitleContainer.Visibility = Visibility.Collapsed;
+            WordCardPopup.IsOpen = false;
             return;
         }
 
@@ -209,6 +144,7 @@ public sealed partial class InteractiveSubtitleControl : UserControl
 
                     var word = part;
                     wordBtn.PointerEntered += (s, e) => OnWordPointerEntered(word, wordBtn);
+                    wordBtn.PointerExited += (s, e) => OnWordPointerExited();
                     linePanel.Children.Add(wordBtn);
                 }
                 else
@@ -235,22 +171,24 @@ public sealed partial class InteractiveSubtitleControl : UserControl
         if (!IsLookupEnabled) return;
 
         EnsureServices();
+        _leaveTimer.Stop();
+        _isHoveringWord = true;
         _currentWord = word;
         _currentAudioUrl = null;
 
-        if (AutoPauseOnHover)
+        if (AutoPauseOnHover && !_pausedForLookup)
         {
             _pausedForLookup = true;
             PauseRequested?.Invoke();
         }
 
-        _flyoutWordText.Text = word;
-        _flyoutBaseBadge.Visibility = Visibility.Collapsed;
-        _flyoutPhoneticText.Text = string.Empty;
-        _flyoutTranslationText.Text = "查询中…";
-        _flyoutLoadingBar.Visibility = Visibility.Visible;
+        FlyoutWordText.Text = word;
+        FlyoutBaseBadge.Visibility = Visibility.Collapsed;
+        FlyoutPhoneticText.Text = string.Empty;
+        FlyoutTranslationText.Text = "查询中…";
+        FlyoutLoadingBar.Visibility = Visibility.Visible;
 
-        _wordCardFlyout.ShowAt(target);
+        WordCardPopup.IsOpen = true;
 
         _lookupCts?.Cancel();
         _lookupCts = new CancellationTokenSource();
@@ -266,27 +204,27 @@ public sealed partial class InteractiveSubtitleControl : UserControl
                     if (ct.IsCancellationRequested || !string.Equals(_currentWord, word, StringComparison.OrdinalIgnoreCase))
                         return;
 
-                    _flyoutLoadingBar.Visibility = Visibility.Collapsed;
+                    FlyoutLoadingBar.Visibility = Visibility.Collapsed;
                     if (def is not null)
                     {
-                        _flyoutWordText.Text = def.Word;
+                        FlyoutWordText.Text = def.Word;
                         if (!string.IsNullOrEmpty(def.BaseWord))
                         {
-                            _flyoutBaseBadge.Visibility = Visibility.Visible;
-                            _flyoutBaseText.Text = $"原形: {def.BaseWord}";
+                            FlyoutBaseBadge.Visibility = Visibility.Visible;
+                            FlyoutBaseText.Text = $"原形: {def.BaseWord}";
                         }
                         else
                         {
-                            _flyoutBaseBadge.Visibility = Visibility.Collapsed;
+                            FlyoutBaseBadge.Visibility = Visibility.Collapsed;
                         }
 
-                        _flyoutPhoneticText.Text = string.IsNullOrEmpty(def.Phonetic) ? string.Empty : $"[{def.Phonetic.Trim('/')}]";
-                        _flyoutTranslationText.Text = string.IsNullOrEmpty(def.Translation) ? "暂无中文释义" : def.Translation;
+                        FlyoutPhoneticText.Text = string.IsNullOrEmpty(def.Phonetic) ? string.Empty : $"[{def.Phonetic.Trim('/')}]";
+                        FlyoutTranslationText.Text = string.IsNullOrEmpty(def.Translation) ? "暂无中文释义" : def.Translation;
                         _currentAudioUrl = def.AudioUrl;
                     }
                     else
                     {
-                        _flyoutTranslationText.Text = "未找到该单词的释义";
+                        FlyoutTranslationText.Text = "未找到该单词的释义";
                     }
                 });
             }
@@ -294,26 +232,51 @@ public sealed partial class InteractiveSubtitleControl : UserControl
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    _flyoutLoadingBar.Visibility = Visibility.Collapsed;
-                    _flyoutTranslationText.Text = "释义获取失败";
+                    FlyoutLoadingBar.Visibility = Visibility.Collapsed;
+                    FlyoutTranslationText.Text = "释义获取失败";
                 });
             }
         }, ct);
     }
 
-    private void OnFlyoutClosed(object? sender, object e)
+    private void OnWordPointerExited()
     {
-        _lookupCts?.Cancel();
-        if (_pausedForLookup)
+        _isHoveringWord = false;
+        _leaveTimer.Stop();
+        _leaveTimer.Start();
+    }
+
+    private void OnCardPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _isHoveringCard = true;
+        _leaveTimer.Stop();
+    }
+
+    private void OnCardPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isHoveringCard = false;
+        _leaveTimer.Stop();
+        _leaveTimer.Start();
+    }
+
+    private void OnLeaveTimerTick(object? sender, object e)
+    {
+        _leaveTimer.Stop();
+        if (!_isHoveringWord && !_isHoveringCard)
         {
-            _pausedForLookup = false;
-            ResumeRequested?.Invoke();
+            WordCardPopup.IsOpen = false;
+            _lookupCts?.Cancel();
+            if (_pausedForLookup)
+            {
+                _pausedForLookup = false;
+                ResumeRequested?.Invoke();
+            }
         }
     }
 
     private async void OnSpeakClick(object sender, RoutedEventArgs e)
     {
-        var wordToSpeak = _flyoutWordText.Text;
+        var wordToSpeak = FlyoutWordText.Text;
         if (string.IsNullOrWhiteSpace(wordToSpeak)) return;
 
         try
@@ -330,7 +293,6 @@ public sealed partial class InteractiveSubtitleControl : UserControl
         }
         catch
         {
-            // If offline speech synth fails and audio URL exists, try audio source
             if (!string.IsNullOrEmpty(_currentAudioUrl))
             {
                 try

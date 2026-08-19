@@ -5,10 +5,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:QQPlayer.App.Controls">
 
-    <Grid x:Name="OverlayRoot" Background="Transparent">
+    <Grid x:Name="OverlayRoot" RequestedTheme="Dark" Background="Transparent">
         <controls:InteractiveSubtitleControl
             x:Name="SubtitleControl"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Bottom" />
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch" />
     </Grid>
 </Window>

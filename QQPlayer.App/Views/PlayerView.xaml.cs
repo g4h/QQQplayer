@@ -354,7 +354,6 @@ public sealed partial class PlayerView : Page
     {
         if (e.PropertyName is nameof(PlayerViewModel.HasMedia)
             or nameof(PlayerViewModel.CurrentTitle)
-            or nameof(PlayerViewModel.IsPlaying)
             or nameof(PlayerViewModel.IsFlashActive)
             or nameof(PlayerViewModel.IsLoading)
             or nameof(PlayerViewModel.HasError)
