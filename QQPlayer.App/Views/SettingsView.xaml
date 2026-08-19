@@ -392,6 +392,34 @@
 
                         <Border Height="1" Background="{StaticResource CardBorderBrush}" />
 
+                        <!-- Subtitle Font Size -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="字幕字体大小" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="调整播放器中外挂/交互式字幕的文字字号大小" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox
+                                Grid.Column="1"
+                                x:Name="SubtitleFontSizeCombo"
+                                MinWidth="140"
+                                SelectionChanged="OnSubtitleFontSizeChanged"
+                                VerticalAlignment="Center">
+                                <ComboBoxItem Content="28px (小)" Tag="28" />
+                                <ComboBoxItem Content="36px (较小)" Tag="36" />
+                                <ComboBoxItem Content="44px (标准)" Tag="44" />
+                                <ComboBoxItem Content="52px (中)" Tag="52" />
+                                <ComboBoxItem Content="60px (大)" Tag="60" />
+                                <ComboBoxItem Content="72px (特大)" Tag="72" />
+                                <ComboBoxItem Content="88px (超大)" Tag="88" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

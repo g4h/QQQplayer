@@ -86,7 +86,7 @@ public partial class SettingsViewModel : ObservableObject
     private bool subtitleLookupAutoPause = true;
 
     [ObservableProperty]
-    private int subtitleFontSize = 22;
+    private int subtitleFontSize = 44;
 
     [ObservableProperty]
     private string jellyfinServerUrl = string.Empty;
@@ -137,7 +137,7 @@ public partial class SettingsViewModel : ObservableObject
         ThemeSkin = string.IsNullOrEmpty(settings.ThemeSkin) ? "light_pure" : settings.ThemeSkin;
         EnableSubtitleWordLookup = settings.EnableSubtitleWordLookup;
         SubtitleLookupAutoPause = settings.SubtitleLookupAutoPause;
-        SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 22;
+        SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 44;
         JellyfinServerUrl = settings.JellyfinServerUrl;
         JellyfinUserName = settings.JellyfinUserName;
         JellyfinIgnoreCert = settings.JellyfinIgnoreCertificateErrors;
@@ -264,7 +264,7 @@ public partial class SettingsViewModel : ObservableObject
         settings.ThemeSkin = ThemeSkin;
         settings.EnableSubtitleWordLookup = EnableSubtitleWordLookup;
         settings.SubtitleLookupAutoPause = SubtitleLookupAutoPause;
-        settings.SubtitleFontSize = SubtitleFontSize > 0 ? SubtitleFontSize : 22;
+        settings.SubtitleFontSize = SubtitleFontSize > 0 ? SubtitleFontSize : 44;
         _settingsStore.Save(settings);
 
         ThemeManager.ApplySkin(ThemeSkin);

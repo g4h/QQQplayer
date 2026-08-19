@@ -50,7 +50,7 @@ public sealed class AppSettings
     public bool SubtitleLookupAutoPause { get; set; } = true;
 
     /// <summary>Font size for interactive subtitles (DIPs).</summary>
-    public int SubtitleFontSize { get; set; } = 22;
+    public int SubtitleFontSize { get; set; } = 44;
 
     public string JellyfinServerUrl { get; set; } = string.Empty;
     public string JellyfinUserName { get; set; } = string.Empty;

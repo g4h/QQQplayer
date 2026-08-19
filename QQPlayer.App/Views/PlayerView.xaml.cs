@@ -279,7 +279,7 @@ public sealed partial class PlayerView : Page
     private void RestartHideTimer()
     {
         _hideTimer.Stop();
-        if (_isLoaded && _vm?.HasMedia == true)
+        if (_isLoaded && _vm?.HasMedia == true && _vm?.IsPlaying == true)
             _hideTimer.Start();
     }
 
@@ -302,6 +302,10 @@ public sealed partial class PlayerView : Page
     private void HideChrome()
     {
         _hideTimer.Stop();
+        if (_isLoaded && _vm?.HasMedia == true && _vm?.IsPlaying == false)
+        {
+            return;
+        }
         _overlayWindow?.HideOverlay();
         _topBarWindow?.HideOverlay();
         if (_isLoaded && _vm?.HasMedia == true)
@@ -309,6 +313,7 @@ public sealed partial class PlayerView : Page
             _videoHost?.SetCursorVisible(false);
         }
         App.Services.Resolve<PlaybackManager>().SetSubtitleMargin(36);
+        PositionVideo();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -352,7 +357,22 @@ public sealed partial class PlayerView : Page
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(PlayerViewModel.HasMedia)
+        if (e.PropertyName == nameof(PlayerViewModel.IsPlaying))
+        {
+            if (_isLoaded && _vm?.HasMedia == true)
+            {
+                if (!_vm.IsPlaying)
+                {
+                    _hideTimer.Stop();
+                    ShowChrome();
+                }
+                else
+                {
+                    ResetChromeTimer();
+                }
+            }
+        }
+        else if (e.PropertyName is nameof(PlayerViewModel.HasMedia)
             or nameof(PlayerViewModel.CurrentTitle)
             or nameof(PlayerViewModel.IsFlashActive)
             or nameof(PlayerViewModel.IsLoading)
@@ -482,14 +502,10 @@ public sealed partial class PlayerView : Page
         }
 
         // 4. Floating interactive subtitle layer
-        var subWidthDip = Math.Min(1100, Math.Max(240, (int)widthDip - 40));
-        var subHeightDip = 110;
-        var subPixelW = (int)(subWidthDip * scale);
-        var subPixelH = (int)(subHeightDip * scale);
-        var subScreenX = screen.X + (videoPixelW - subPixelW) / 2;
-        var subScreenY = screen.Y + videoPixelH - subPixelH - (int)(92 * scale);
+        var isChromeVisible = _overlayWindow?.IsOverlayVisible == true;
+        var subMargin = isChromeVisible ? 110 : 36;
         _subtitleWindow?.SetTopmost(isFullscreen);
-        _subtitleWindow?.PositionOverlay(subScreenX, subScreenY, subPixelW, subPixelH);
+        _subtitleWindow?.SetViewport(screen.X, screen.Y, videoPixelW, videoPixelH, scale, subMargin);
         if (_vm?.HasMedia == true && _vm?.IsSubtitleLookupEnabled == true && !_vm.IsFlashActive && !string.IsNullOrWhiteSpace(_vm?.CurrentSubtitleText))
         {
             _subtitleWindow?.ShowOverlay();

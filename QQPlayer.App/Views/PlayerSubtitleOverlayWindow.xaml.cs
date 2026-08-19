@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using QQPlayer.App.ViewModels;
+using Windows.Foundation;
 using WinRT.Interop;
 
 namespace QQPlayer.App.Views;
@@ -21,45 +23,18 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
     private const int SW_SHOWNOACTIVATE = 4;
     private const int SW_HIDE = 0;
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MARGINS
-    {
-        public int cxLeftWidth;
-        public int cxRightWidth;
-        public int cyTopHeight;
-        public int cyBottomHeight;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DWM_BLURBEHIND
-    {
-        public uint dwFlags;
-        public bool fEnable;
-        public IntPtr hRgnBlur;
-        public bool fTransitionOnMaximized;
-    }
-
-    private const uint DWM_BB_ENABLE = 0x00000001;
-    private const uint DWM_BB_BLURREGION = 0x00000002;
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmEnableBlurBehindWindow(IntPtr hWnd, ref DWM_BLURBEHIND pBlurBehind);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateRectRgn(int x1, int y1, int x2, int y2);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr hObject);
+    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
 
     private readonly IntPtr _hwnd;
+    private readonly PlayerWordCardOverlayWindow _wordCardWindow;
     private bool _isVisible;
     private bool _topmost;
     private PlayerViewModel? _vm;
 
-    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private int _videoScreenX, _videoScreenY, _videoPixelW, _videoPixelH;
+    private double _scale = 1.0;
+    private double _bottomMargin = 92;
+    private int _lastX = -32000, _lastY = -32000, _lastW = 400, _lastH = 50;
 
     public PlayerSubtitleOverlayWindow()
     {
@@ -76,26 +51,29 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         _ = SetWindowLongPtr(_hwnd, GWL_STYLE, (IntPtr)unchecked((int)(WS_POPUP | WS_CLIPSIBLINGS)));
         _ = SetWindowLongPtr(_hwnd, GWL_EXSTYLE, (IntPtr)unchecked((int)(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)));
 
-        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
-        DwmExtendFrameIntoClientArea(_hwnd, ref margins);
+        _wordCardWindow = new PlayerWordCardOverlayWindow();
+        _wordCardWindow.LeaveExpired += OnWordCardLeaveExpired;
 
-        var hRgn = CreateRectRgn(0, 0, 0, 0);
-        var bb = new DWM_BLURBEHIND { dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION, fEnable = true, hRgnBlur = hRgn };
-        DwmEnableBlurBehindWindow(_hwnd, ref bb);
-        DeleteObject(hRgn);
+        SubtitleControl.WordHoverStarted += OnWordHoverStarted;
+        SubtitleControl.WordHoverEnded += OnWordHoverEnded;
+        SubtitleControl.DesiredSizeChanged += OnSubtitleDesiredSizeChanged;
 
-        SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 800, 100, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+        SetWindowPos(_hwnd, HWND_TOPMOST, -32000, -32000, 400, 50, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
 
     public void SetOwner(IntPtr ownerHwnd)
     {
         if (ownerHwnd != IntPtr.Zero)
+        {
             _ = SetWindowLongPtr(_hwnd, GWLP_HWNDPARENT, ownerHwnd);
+            _wordCardWindow.SetOwner(ownerHwnd);
+        }
     }
 
-    public void SetTopmost(bool topmost) => _topmost = topmost;
-
-    private int _lastX = -32000, _lastY = -32000, _lastW = 800, _lastH = 100;
+    public void SetTopmost(bool topmost)
+    {
+        _topmost = topmost;
+    }
 
     public void Initialize(PlayerViewModel vm)
     {
@@ -109,10 +87,6 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         UpdateSubtitleProperties();
 
         _vm.PropertyChanged += OnVmPropertyChanged;
-        SubtitleControl.PauseRequested -= _vm.OnSubtitleHoverStarted;
-        SubtitleControl.PauseRequested += _vm.OnSubtitleHoverStarted;
-        SubtitleControl.ResumeRequested -= _vm.OnSubtitleHoverEnded;
-        SubtitleControl.ResumeRequested += _vm.OnSubtitleHoverEnded;
     }
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -144,20 +118,99 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
         }
         else
         {
-            ShowOverlay();
+            RepositionSubtitlePill();
         }
     }
 
-    public void PositionOverlay(int screenX, int screenY, int width, int height)
+    private void OnSubtitleDesiredSizeChanged(Size desiredSize)
     {
-        if (_hwnd == IntPtr.Zero) return;
-        _lastX = screenX;
-        _lastY = screenY;
-        _lastW = width;
-        _lastH = height;
-        var flags = SWP_NOACTIVATE;
-        if (_isVisible) flags |= SWP_SHOWWINDOW;
-        SetWindowPos(_hwnd, HWND_TOPMOST, screenX, screenY, width, height, flags);
+        if (string.IsNullOrWhiteSpace(_vm?.CurrentSubtitleText) || _vm?.IsSubtitleLookupEnabled != true || _vm?.HasMedia != true || _vm?.IsFlashActive == true)
+        {
+            HideOverlay();
+            return;
+        }
+        RepositionSubtitlePill();
+    }
+
+    public void SetViewport(int screenX, int screenY, int videoPixelW, int videoPixelH, double scale, double bottomMargin = 92)
+    {
+        _videoScreenX = screenX;
+        _videoScreenY = screenY;
+        _videoPixelW = videoPixelW;
+        _videoPixelH = videoPixelH;
+        _scale = scale > 0 ? scale : 1.0;
+        _bottomMargin = bottomMargin;
+
+        if (_isVisible && _vm?.HasMedia == true && !string.IsNullOrWhiteSpace(_vm?.CurrentSubtitleText))
+        {
+            RepositionSubtitlePill();
+        }
+    }
+
+    private void RepositionSubtitlePill()
+    {
+        if (_hwnd == IntPtr.Zero || _videoPixelW <= 0 || _videoPixelH <= 0) return;
+        if (_vm is null || string.IsNullOrWhiteSpace(_vm.CurrentSubtitleText) || !_vm.IsSubtitleLookupEnabled || !_vm.HasMedia || _vm.IsFlashActive)
+        {
+            HideOverlay();
+            return;
+        }
+
+        var maxAvailW = Math.Max(200, (_videoPixelW / _scale) - 40);
+        var size = SubtitleControl.MeasureContentSize(maxAvailW);
+
+        var pillWidthDip = Math.Max(100, Math.Min(maxAvailW, size.Width));
+        var pillHeightDip = Math.Max(34, size.Height);
+
+        var pillPixelW = (int)(pillWidthDip * _scale);
+        var pillPixelH = (int)(pillHeightDip * _scale);
+
+        var pillScreenX = _videoScreenX + (_videoPixelW - pillPixelW) / 2;
+        var pillScreenY = _videoScreenY + _videoPixelH - pillPixelH - (int)(_bottomMargin * _scale);
+
+        _lastX = pillScreenX;
+        _lastY = pillScreenY;
+        _lastW = pillPixelW;
+        _lastH = pillPixelH;
+        _isVisible = true;
+
+        SetWindowPos(_hwnd, HWND_TOPMOST, pillScreenX, pillScreenY, pillPixelW, pillPixelH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    private void OnWordHoverStarted(string word, FrameworkElement target)
+    {
+        if (_vm is null || !_vm.IsSubtitleLookupEnabled) return;
+
+        try
+        {
+            var transform = target.TransformToVisual(null);
+            var localPoint = transform.TransformPoint(new Point(target.ActualWidth / 2, 0));
+            var wordScreenX = _lastX + (int)(localPoint.X * _scale);
+            var wordScreenY = _lastY + (int)(localPoint.Y * _scale);
+
+            if (_vm.SubtitleLookupAutoPause)
+            {
+                _vm.OnSubtitleHoverStarted();
+            }
+
+            _wordCardWindow.ShowWord(word, wordScreenX, wordScreenY, _scale);
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnWordHoverEnded()
+    {
+        _wordCardWindow.NotifyWordPointerExited();
+    }
+
+    private void OnWordCardLeaveExpired()
+    {
+        if (_vm?.SubtitleLookupAutoPause == true)
+        {
+            _vm.OnSubtitleHoverEnded();
+        }
     }
 
     public void ShowOverlay()
@@ -169,22 +222,16 @@ public sealed partial class PlayerSubtitleOverlayWindow : Window
             return;
         }
 
-        _isVisible = true;
-        if (_lastX > -10000 && _lastY > -10000)
-        {
-            SetWindowPos(_hwnd, HWND_TOPMOST, _lastX, _lastY, _lastW, _lastH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        }
-        else
-        {
-            ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
-        }
+        RepositionSubtitlePill();
     }
 
     public void HideOverlay()
     {
         if (_hwnd == IntPtr.Zero) return;
         _isVisible = false;
+        _wordCardWindow.HideCard();
         ShowWindow(_hwnd, SW_HIDE);
+        SetWindowPos(_hwnd, IntPtr.Zero, -32000, -32000, 10, 10, SWP_NOACTIVATE | SWP_HIDEWINDOW);
     }
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr", SetLastError = true)]

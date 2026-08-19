@@ -3,33 +3,19 @@ using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using QQPlayer.Core.Services;
-using Windows.Media.Core;
-using Windows.Media.Playback;
-using Windows.Media.SpeechSynthesis;
+using Windows.Foundation;
 
 namespace QQPlayer.App.Controls;
 
 public sealed partial class InteractiveSubtitleControl : UserControl
 {
     private static readonly Regex TokenRegex = new(@"([a-zA-Z]+(?:'[a-zA-Z]+)?)", RegexOptions.Compiled);
-    private static SpeechSynthesizer? _speechSynth;
-    private static MediaPlayer? _speechPlayer;
-    private static readonly object _synthLock = new();
+    private static readonly Regex AssTagRegex = new(@"\{[^}]*\}", RegexOptions.Compiled);
 
-    private IDictionaryService? _dictionary;
-    private string _currentWord = string.Empty;
-    private string? _currentAudioUrl;
-    private bool _pausedForLookup;
-    private bool _isHoveringWord;
-    private bool _isHoveringCard;
-    private CancellationTokenSource? _lookupCts;
-    private readonly DispatcherTimer _leaveTimer;
-
-    public event Action? PauseRequested;
-    public event Action? ResumeRequested;
+    public event Action<string, FrameworkElement>? WordHoverStarted;
+    public event Action? WordHoverEnded;
+    public event Action<Size>? DesiredSizeChanged;
 
     public static readonly DependencyProperty SubtitleTextProperty =
         DependencyProperty.Register(nameof(SubtitleText), typeof(string), typeof(InteractiveSubtitleControl),
@@ -37,7 +23,7 @@ public sealed partial class InteractiveSubtitleControl : UserControl
 
     public static readonly DependencyProperty SubtitleFontSizeProperty =
         DependencyProperty.Register(nameof(SubtitleFontSize), typeof(int), typeof(InteractiveSubtitleControl),
-            new PropertyMetadata(22, (d, e) => ((InteractiveSubtitleControl)d).OnSubtitleFontSizeChanged((int)e.NewValue)));
+            new PropertyMetadata(44, (d, e) => ((InteractiveSubtitleControl)d).OnSubtitleFontSizeChanged((int)e.NewValue)));
 
     public static readonly DependencyProperty IsLookupEnabledProperty =
         DependencyProperty.Register(nameof(IsLookupEnabled), typeof(bool), typeof(InteractiveSubtitleControl),
@@ -74,13 +60,6 @@ public sealed partial class InteractiveSubtitleControl : UserControl
     public InteractiveSubtitleControl()
     {
         InitializeComponent();
-        _leaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
-        _leaveTimer.Tick += OnLeaveTimerTick;
-    }
-
-    private void EnsureServices()
-    {
-        _dictionary ??= App.Services.Resolve<IDictionaryService>();
     }
 
     private void OnSubtitleTextChanged(string? newText)
@@ -93,6 +72,20 @@ public sealed partial class InteractiveSubtitleControl : UserControl
         RebuildSubtitleUi(SubtitleText);
     }
 
+    public Size MeasureContentSize(double maxAvailableWidth = 1000)
+    {
+        if (string.IsNullOrWhiteSpace(SubtitleText)) return new Size(0, 0);
+
+        LinesStackPanel.Measure(new Size(maxAvailableWidth, 800));
+        var contentW = LinesStackPanel.DesiredSize.Width;
+        var contentH = LinesStackPanel.DesiredSize.Height;
+
+        // Add container padding (14*2=28) and borders (2) + margin safety
+        var width = Math.Max(120, Math.Min(maxAvailableWidth, Math.Ceiling(contentW + 36)));
+        var height = Math.Max(36, Math.Ceiling(contentH + 16));
+        return new Size(width, height);
+    }
+
     private void RebuildSubtitleUi(string? text)
     {
         LinesStackPanel.Children.Clear();
@@ -100,16 +93,22 @@ public sealed partial class InteractiveSubtitleControl : UserControl
         if (string.IsNullOrWhiteSpace(text))
         {
             SubtitleContainer.Visibility = Visibility.Collapsed;
-            WordCardPopup.IsOpen = false;
+            DesiredSizeChanged?.Invoke(new Size(0, 0));
             return;
         }
 
         SubtitleContainer.Visibility = Visibility.Visible;
-        var lines = text.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-        var fontSize = SubtitleFontSize > 0 ? SubtitleFontSize : 22;
 
-        foreach (var line in lines)
+        // Clean ASS tags and normalize newlines
+        var cleaned = AssTagRegex.Replace(text, "");
+        cleaned = cleaned.Replace("\\N", "\n").Replace("\\n", "\n");
+
+        var lines = cleaned.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+        var fontSize = SubtitleFontSize > 0 ? SubtitleFontSize : 44;
+
+        foreach (var rawLine in lines)
         {
+            var line = rawLine.Trim();
             if (string.IsNullOrWhiteSpace(line)) continue;
 
             var linePanel = new StackPanel
@@ -125,7 +124,10 @@ public sealed partial class InteractiveSubtitleControl : UserControl
             {
                 if (string.IsNullOrEmpty(part)) continue;
 
-                if (char.IsLetter(part[0]))
+                var firstChar = part[0];
+                var isAsciiLetter = (firstChar >= 'a' && firstChar <= 'z') || (firstChar >= 'A' && firstChar <= 'Z');
+
+                if (isAsciiLetter && IsLookupEnabled)
                 {
                     // Interactive English Word Button
                     var wordBtn = new Button
@@ -143,13 +145,21 @@ public sealed partial class InteractiveSubtitleControl : UserControl
                     };
 
                     var word = part;
-                    wordBtn.PointerEntered += (s, e) => OnWordPointerEntered(word, wordBtn);
-                    wordBtn.PointerExited += (s, e) => OnWordPointerExited();
+                    wordBtn.PointerEntered += (s, e) =>
+                    {
+                        if (IsLookupEnabled)
+                            WordHoverStarted?.Invoke(word, wordBtn);
+                    };
+                    wordBtn.PointerExited += (s, e) =>
+                    {
+                        if (IsLookupEnabled)
+                            WordHoverEnded?.Invoke();
+                    };
                     linePanel.Children.Add(wordBtn);
                 }
                 else
                 {
-                    // Plain text / punctuation / spaces
+                    // Plain text / punctuation / non-interactive CJK characters / spaces
                     var textBlock = new TextBlock
                     {
                         Text = part,
@@ -164,145 +174,8 @@ public sealed partial class InteractiveSubtitleControl : UserControl
 
             LinesStackPanel.Children.Add(linePanel);
         }
-    }
 
-    private void OnWordPointerEntered(string word, FrameworkElement target)
-    {
-        if (!IsLookupEnabled) return;
-
-        EnsureServices();
-        _leaveTimer.Stop();
-        _isHoveringWord = true;
-        _currentWord = word;
-        _currentAudioUrl = null;
-
-        if (AutoPauseOnHover && !_pausedForLookup)
-        {
-            _pausedForLookup = true;
-            PauseRequested?.Invoke();
-        }
-
-        FlyoutWordText.Text = word;
-        FlyoutBaseBadge.Visibility = Visibility.Collapsed;
-        FlyoutPhoneticText.Text = string.Empty;
-        FlyoutTranslationText.Text = "查询中…";
-        FlyoutLoadingBar.Visibility = Visibility.Visible;
-
-        WordCardPopup.IsOpen = true;
-
-        _lookupCts?.Cancel();
-        _lookupCts = new CancellationTokenSource();
-        var ct = _lookupCts.Token;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var def = await _dictionary!.LookupAsync(word, ct).ConfigureAwait(false);
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (ct.IsCancellationRequested || !string.Equals(_currentWord, word, StringComparison.OrdinalIgnoreCase))
-                        return;
-
-                    FlyoutLoadingBar.Visibility = Visibility.Collapsed;
-                    if (def is not null)
-                    {
-                        FlyoutWordText.Text = def.Word;
-                        if (!string.IsNullOrEmpty(def.BaseWord))
-                        {
-                            FlyoutBaseBadge.Visibility = Visibility.Visible;
-                            FlyoutBaseText.Text = $"原形: {def.BaseWord}";
-                        }
-                        else
-                        {
-                            FlyoutBaseBadge.Visibility = Visibility.Collapsed;
-                        }
-
-                        FlyoutPhoneticText.Text = string.IsNullOrEmpty(def.Phonetic) ? string.Empty : $"[{def.Phonetic.Trim('/')}]";
-                        FlyoutTranslationText.Text = string.IsNullOrEmpty(def.Translation) ? "暂无中文释义" : def.Translation;
-                        _currentAudioUrl = def.AudioUrl;
-                    }
-                    else
-                    {
-                        FlyoutTranslationText.Text = "未找到该单词的释义";
-                    }
-                });
-            }
-            catch
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    FlyoutLoadingBar.Visibility = Visibility.Collapsed;
-                    FlyoutTranslationText.Text = "释义获取失败";
-                });
-            }
-        }, ct);
-    }
-
-    private void OnWordPointerExited()
-    {
-        _isHoveringWord = false;
-        _leaveTimer.Stop();
-        _leaveTimer.Start();
-    }
-
-    private void OnCardPointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        _isHoveringCard = true;
-        _leaveTimer.Stop();
-    }
-
-    private void OnCardPointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        _isHoveringCard = false;
-        _leaveTimer.Stop();
-        _leaveTimer.Start();
-    }
-
-    private void OnLeaveTimerTick(object? sender, object e)
-    {
-        _leaveTimer.Stop();
-        if (!_isHoveringWord && !_isHoveringCard)
-        {
-            WordCardPopup.IsOpen = false;
-            _lookupCts?.Cancel();
-            if (_pausedForLookup)
-            {
-                _pausedForLookup = false;
-                ResumeRequested?.Invoke();
-            }
-        }
-    }
-
-    private async void OnSpeakClick(object sender, RoutedEventArgs e)
-    {
-        var wordToSpeak = FlyoutWordText.Text;
-        if (string.IsNullOrWhiteSpace(wordToSpeak)) return;
-
-        try
-        {
-            lock (_synthLock)
-            {
-                _speechSynth ??= new SpeechSynthesizer();
-                _speechPlayer ??= new MediaPlayer();
-            }
-
-            var stream = await _speechSynth.SynthesizeTextToStreamAsync(wordToSpeak);
-            _speechPlayer.Source = MediaSource.CreateFromStream(stream, stream.ContentType);
-            _speechPlayer.Play();
-        }
-        catch
-        {
-            if (!string.IsNullOrEmpty(_currentAudioUrl))
-            {
-                try
-                {
-                    _speechPlayer ??= new MediaPlayer();
-                    _speechPlayer.Source = MediaSource.CreateFromUri(new Uri(_currentAudioUrl));
-                    _speechPlayer.Play();
-                }
-                catch { }
-            }
-        }
+        var size = MeasureContentSize();
+        DesiredSizeChanged?.Invoke(size);
     }
 }

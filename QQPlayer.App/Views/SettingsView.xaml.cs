@@ -69,6 +69,7 @@ public sealed partial class SettingsView : Page
             AutoPlayNextSwitch.IsOn = _vm.AutoPlayNext;
             SubtitleLookupSwitch.IsOn = _vm.EnableSubtitleWordLookup;
             SubtitleAutoPauseSwitch.IsOn = _vm.SubtitleLookupAutoPause;
+            SelectComboByTag(SubtitleFontSizeCombo, _vm.SubtitleFontSize.ToString());
             RefreshSkinSelection(_vm.ThemeSkin);
 
             _vm.AddFolderRequested -= OnAddFolderRequested;
@@ -304,6 +305,16 @@ public sealed partial class SettingsView : Page
         if (_isLoading || _vm is null) return;
         _vm.SubtitleLookupAutoPause = SubtitleAutoPauseSwitch.IsOn;
         _vm.Save();
+    }
+
+    private void OnSubtitleFontSizeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || _vm is null || SubtitleFontSizeCombo.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        if (int.TryParse(tag, out var size))
+        {
+            _vm.SubtitleFontSize = size;
+            _vm.Save();
+        }
     }
 
     private void OnSkinTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)

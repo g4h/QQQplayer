@@ -110,7 +110,7 @@ public partial class PlayerViewModel : ObservableObject
     private bool subtitleLookupAutoPause = true;
 
     [ObservableProperty]
-    private int subtitleFontSize = 22;
+    private int subtitleFontSize = 44;
 
     public void RefreshSkipSettings()
     {
@@ -124,8 +124,18 @@ public partial class PlayerViewModel : ObservableObject
         var settings = _settingsStore.Load();
         IsSubtitleLookupEnabled = settings.EnableSubtitleWordLookup;
         SubtitleLookupAutoPause = settings.SubtitleLookupAutoPause;
-        SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 22;
+        SubtitleFontSize = settings.SubtitleFontSize > 0 ? settings.SubtitleFontSize : 44;
         _manager.SetSubtitleVisibility(!IsSubtitleLookupEnabled);
+    }
+
+    partial void OnSubtitleFontSizeChanged(int value)
+    {
+        var settings = _settingsStore.Load();
+        if (settings.SubtitleFontSize != value)
+        {
+            settings.SubtitleFontSize = value;
+            _settingsStore.Save(settings);
+        }
     }
 
     private bool _pausedForLookup;

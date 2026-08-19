@@ -72,26 +72,21 @@ public sealed class DictionaryService : IDictionaryService
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
         var trimmed = text.Trim();
-        // Remove trailing punctuation and apostrophe contractions like 's, 've, 're, 'll, 'd, n't
-        trimmed = Regex.Replace(trimmed, @"^[^a-zA-Z]+|[^a-zA-Z]+$", "");
-        if (trimmed.EndsWith("'s", StringComparison.OrdinalIgnoreCase))
-            trimmed = trimmed[..^2];
-        else if (trimmed.EndsWith("'ve", StringComparison.OrdinalIgnoreCase))
-            trimmed = trimmed[..^3];
-        else if (trimmed.EndsWith("'re", StringComparison.OrdinalIgnoreCase))
-            trimmed = trimmed[..^3];
-        else if (trimmed.EndsWith("'ll", StringComparison.OrdinalIgnoreCase))
-            trimmed = trimmed[..^3];
-        else if (trimmed.EndsWith("'d", StringComparison.OrdinalIgnoreCase))
-            trimmed = trimmed[..^2];
-        else if (trimmed.EndsWith("n't", StringComparison.OrdinalIgnoreCase))
-            trimmed = trimmed[..^3];
-
+        // Remove trailing and leading non-letter/apostrophe characters
+        trimmed = Regex.Replace(trimmed, @"^[^a-zA-Z']+|[^a-zA-Z']+$", "");
         return trimmed.ToLowerInvariant();
     }
 
     private static readonly Dictionary<string, string> IrregularForms = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["i'm"] = "i", ["you're"] = "you", ["he's"] = "he", ["she's"] = "she", ["it's"] = "it",
+        ["we're"] = "we", ["they're"] = "they", ["that's"] = "that", ["what's"] = "what",
+        ["there's"] = "there", ["here's"] = "here", ["who's"] = "who", ["let's"] = "let",
+        ["don't"] = "do", ["doesn't"] = "do", ["didn't"] = "do",
+        ["can't"] = "can", ["cannot"] = "can", ["won't"] = "will", ["shan't"] = "shall",
+        ["isn't"] = "be", ["aren't"] = "be", ["wasn't"] = "be", ["weren't"] = "be",
+        ["haven't"] = "have", ["hasn't"] = "have", ["hadn't"] = "have",
+        ["wouldn't"] = "would", ["couldn't"] = "could", ["shouldn't"] = "should",
         ["went"] = "go", ["gone"] = "go", ["goes"] = "go", ["going"] = "go",
         ["was"] = "be", ["were"] = "be", ["been"] = "be", ["being"] = "be", ["am"] = "be", ["is"] = "be", ["are"] = "be",
         ["had"] = "have", ["has"] = "have", ["having"] = "have",
@@ -256,6 +251,36 @@ public sealed class DictionaryService : IDictionaryService
 
     private void InitializeBuiltinVocabulary()
     {
+        // Contractions & common spoken forms
+        AddEntry("i'm", "/aɪm/", "abbr. 我是 (I am 的缩写)");
+        AddEntry("you're", "/jʊə/", "abbr. 你是，你们是 (you are 的缩写)");
+        AddEntry("he's", "/hiːz/", "abbr. 他是 / 他有 (he is / he has 的缩写)");
+        AddEntry("she's", "/ʃiːz/", "abbr. 她是 / 她有 (she is / she has 的缩写)");
+        AddEntry("it's", "/ɪts/", "abbr. 它是 (it is / it has 的缩写)");
+        AddEntry("we're", "/wɪə/", "abbr. 我们是 (we are 的缩写)");
+        AddEntry("they're", "/ðeə/", "abbr. 他们是 (they are 的缩写)");
+        AddEntry("that's", "/ðæts/", "abbr. 那是 (that is 的缩写)");
+        AddEntry("what's", "/wɒts/", "abbr. 什么是 (what is 的缩写)");
+        AddEntry("there's", "/ðeəz/", "abbr. 有，存在 (there is 的缩写)");
+        AddEntry("here's", "/hɪəz/", "abbr. 这是，这里有 (here is 的缩写)");
+        AddEntry("who's", "/huːz/", "abbr. 谁是 (who is 的缩写)");
+        AddEntry("let's", "/lets/", "abbr. 让我们 (let us 的缩写)");
+        AddEntry("don't", "/dəʊnt/", "abbr. 不，别 (do not 的缩写)");
+        AddEntry("doesn't", "/ˈdʌznt/", "abbr. 不，未 (does not 的缩写)");
+        AddEntry("didn't", "/ˈdɪdnt/", "abbr. 没有，未 (did not 的缩写)");
+        AddEntry("can't", "/kɑːnt/", "abbr. 不能，无法 (cannot 的缩写)");
+        AddEntry("won't", "/wəʊnt/", "abbr. 将不，不会 (will not 的缩写)");
+        AddEntry("isn't", "/ˈɪznt/", "abbr. 不是 (is not 的缩写)");
+        AddEntry("aren't", "/ɑːnt/", "abbr. 不是 (are not 的缩写)");
+        AddEntry("wasn't", "/ˈwɒznt/", "abbr. 不是 (was not 的缩写)");
+        AddEntry("weren't", "/wɜːnt/", "abbr. 不是 (were not 的缩写)");
+        AddEntry("haven't", "/ˈhævnt/", "abbr. 没有 (have not 的缩写)");
+        AddEntry("hasn't", "/ˈhæznt/", "abbr. 没有 (has not 的缩写)");
+        AddEntry("hadn't", "/ˈhædnt/", "abbr. 还没有 (had not 的缩写)");
+        AddEntry("wouldn't", "/ˈwʊdnt/", "abbr. 不会，将不 (would not 的缩写)");
+        AddEntry("couldn't", "/ˈkʊdnt/", "abbr. 不能，无法 (could not 的缩写)");
+        AddEntry("shouldn't", "/ˈʃʊdnt/", "abbr. 不应该 (should not 的缩写)");
+
         // Core high-frequency English words database
         AddEntry("the", "/ðə/", "art. 这，那，这些，那些");
         AddEntry("be", "/biː/", "v. 是，存在，成为；aux. (与分词构成进行时或被动语态)");

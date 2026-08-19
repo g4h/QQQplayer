@@ -173,6 +173,28 @@ public sealed partial class PlayerControlBar : UserControl
             item.Click += OnSubClick;
             SubFlyout.Items.Add(item);
         }
+
+        SubFlyout.Items.Add(new MenuFlyoutSeparator());
+        var sizeMenu = new MenuFlyoutSubItem { Text = "字幕字号" };
+        int[] fontSizes = [28, 36, 44, 52, 60, 72, 88];
+        string[] sizeLabels = ["28px (小)", "36px (较小)", "44px (标准)", "52px (中)", "60px (大)", "72px (特大)", "88px (超大)"];
+        for (var i = 0; i < fontSizes.Length; i++)
+        {
+            var size = fontSizes[i];
+            var label = sizeLabels[i];
+            var isCurrent = _vm.SubtitleFontSize == size || (_vm.SubtitleFontSize <= 0 && size == 44);
+            var item = new MenuFlyoutItem { Text = isCurrent ? "✓ " + label : label, Tag = size };
+            item.Click += (s, e) =>
+            {
+                if (s is MenuFlyoutItem { Tag: int newSize })
+                {
+                    _vm.SubtitleFontSize = newSize;
+                    RebuildTrackMenus();
+                }
+            };
+            sizeMenu.Items.Add(item);
+        }
+        SubFlyout.Items.Add(sizeMenu);
     }
 
     private static string FormatTime(double seconds)
