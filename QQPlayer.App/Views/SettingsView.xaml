@@ -428,7 +428,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock Text="英文字幕实时翻译 (本地模型)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <TextBlock Text="用本机 GGUF 模型把英文字幕译成中文，显示在原文字幕下方。本地没有模型时会自动下载。" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="用本机模型把英文字幕译成中文，显示在原文字幕下方。本地没有模型时会自动下载。" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                             <ToggleSwitch
                                 Grid.Column="1"
@@ -452,10 +452,12 @@
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <ComboBox
                                     x:Name="SubtitleTranslationModelCombo"
-                                    MinWidth="180"
+                                    MinWidth="280"
                                     SelectionChanged="OnSubtitleTranslationModelChanged">
                                     <ComboBoxItem Content="Hy-MT2 1.8B" Tag="hy-mt2-1.8b" />
+                                    <ComboBoxItem Content="Hy-MT2 1.8B (1.25bit)" Tag="hy-mt2-1.8b-1.25bit" />
                                     <ComboBoxItem Content="Hy-MT2 7B" Tag="hy-mt2-7b" />
+                                    <ComboBoxItem Content="Opus-MT en-zh CTranslate2 INT8_FLOAT16" Tag="opus-mt-en-zh-ct2" />
                                     <ComboBoxItem Content="Qwen3.5 4B" Tag="qwen3.5-4b" />
                                 </ComboBox>
                                 <Button Click="OnOpenModelsFolderClick" ToolTipService.ToolTip="打开模型文件夹" Padding="8,6" CornerRadius="{StaticResource DefaultCornerRadius}">
@@ -501,7 +503,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock Text="RTX 超分辨率 (VSR)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <TextBlock Text="利用 Tensor Core 实时 AI 超采样提升低分辨率视频清晰度" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <TextBlock Text="利用 Tensor Core 实时 AI 超采样提升低分辨率视频清晰度。可与插帧同时开（先插帧再超分）。" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                             <ToggleSwitch
                                 Grid.Column="1"
@@ -540,16 +542,75 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="运动插帧 (Motion Interpolation)" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <TextBlock x:Name="InterpHint" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <TextBlock Text="运动插帧模式" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="InterpHint" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox Grid.Column="1" x:Name="InterpCombo" Width="200" SelectionChanged="OnInterpChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
-                                <ComboBoxItem Content="关" Tag="0" />
-                                <ComboBoxItem Content="标准 (60fps)" Tag="1" />
-                                <ComboBoxItem Content="流畅 (高刷新率)" Tag="2" />
+                            <ComboBox Grid.Column="1" x:Name="InterpCombo" Width="280" SelectionChanged="OnInterpChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
+                                <ComboBoxItem Content="关闭" Tag="0" />
+                                <ComboBoxItem Content="时间平滑 - 基础 (60fps)" Tag="1" />
+                                <ComboBoxItem Content="时间平滑 - 高刷 (120/144fps)" Tag="2" />
+                                <ComboBoxItem Content="⚡ NVIDIA NVOF 硬件光流 (极速)" Tag="3" />
+                                <ComboBoxItem Content="🧠 NVIDIA TensorRT RIFE AI (高画质)" Tag="4" />
                             </ComboBox>
                         </Grid>
-                        <TextBlock x:Name="RifeHint" Foreground="{StaticResource TextTertiaryBrush}" FontSize="11" TextWrapping="Wrap" />
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- RIFE Model Selection -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="RIFE AI 模型版本" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="rife-v4.6 (速度快/延迟低) 或 rife-v4.14 (高画质精细流场)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="RifeModelCombo" Width="220" SelectionChanged="OnRifeModelChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
+                                <ComboBoxItem Content="RIFE v4.6 (推荐/平衡)" Tag="0" />
+                                <ComboBoxItem Content="RIFE v4.14 (高精度)" Tag="1" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- Target FPS Mode -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="AI 插帧目标速率" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock Text="选择插帧输出的目标帧率" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <ComboBox Grid.Column="1" x:Name="RifeTargetCombo" Width="220" SelectionChanged="OnRifeTargetChanged" CornerRadius="{StaticResource DefaultCornerRadius}" VerticalAlignment="Center">
+                                <ComboBoxItem Content="60 FPS (标准流畅)" Tag="0" />
+                                <ComboBoxItem Content="120 FPS (高刷显示器)" Tag="1" />
+                                <ComboBoxItem Content="144 FPS (电竞高刷)" Tag="2" />
+                                <ComboBoxItem Content="2× 原帧率倍频 (24→48, 30→60)" Tag="3" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Border Height="1" Background="{StaticResource CardBorderBrush}" />
+
+                        <!-- RIFE Environment Status and Actions -->
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="NVIDIA AI 增强环境状态" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="RifeStatusText" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button x:Name="ConfigureRifeBtn" Content="初始化并打开目录" Click="OnConfigureRifeClick" Background="{StaticResource AccentBrush}" Foreground="White" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="14,6" FontSize="12" />
+                                <Button Content="下载插件与模型" Click="OnDownloadRifeClick" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="12,6" FontSize="12" />
+                                <Button Content="打开插件目录" Click="OnOpenRifeFolderClick" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="12,6" FontSize="12" />
+                            </StackPanel>
+                        </Grid>
+                        <ProgressBar x:Name="RifeConfigProgress" IsIndeterminate="False" Height="2" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>
             </StackPanel>

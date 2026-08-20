@@ -47,6 +47,8 @@ public partial class PlayerViewModel : ObservableObject
     [ObservableProperty]
     private double speed = 1.0;
 
+    private bool _isInitialized;
+
     [ObservableProperty]
     private bool isFlashActive;
 
@@ -70,6 +72,11 @@ public partial class PlayerViewModel : ObservableObject
 
     [ObservableProperty]
     private int interpolationLevel;
+
+    [ObservableProperty]
+    private string rifeTargetMode = "60";
+
+    private bool _suppressEnhanceApply;
 
     [ObservableProperty]
     private int decodeModeIndex;
@@ -446,9 +453,15 @@ public partial class PlayerViewModel : ObservableObject
             manager.Pipeline.UpscaleEnabled = false;
             manager.Pipeline.HdrEnabled = false;
         }
+        _suppressEnhanceApply = true;
         IsUpscaleEnabled = manager.Pipeline.UpscaleEnabled;
         IsHdrEnabled = manager.Pipeline.HdrEnabled;
         InterpolationLevel = (int)manager.Pipeline.Interpolation;
+        RifeTargetMode = string.IsNullOrEmpty(loadedSettings.RifeTargetMode) ? "60" : loadedSettings.RifeTargetMode;
+        manager.Pipeline.RifeEngine.TargetMode = RifeTargetMode;
+        manager.Pipeline.RifeEngine.Model = loadedSettings.RifeModel;
+        manager.Pipeline.RifeEngine.UseFp16 = loadedSettings.RifeFp16;
+        manager.Pipeline.RifeEngine.GpuDeviceId = loadedSettings.RifeGpuId;
         DecodeModeIndex = manager.Pipeline.DecodeMode switch
         {
             HwDecMode.Auto => 0,
@@ -456,6 +469,7 @@ public partial class PlayerViewModel : ObservableObject
             HwDecMode.D3d11Va => 2,
             _ => 3
         };
+        _suppressEnhanceApply = false;
 
         // MPV Player events
         _manager.PositionChanged += p => _dispatcher.TryEnqueue(() =>
@@ -602,6 +616,7 @@ public partial class PlayerViewModel : ObservableObject
                 ErrorMessage = msg;
             }
         });
+        _isInitialized = true;
     }
 
     private async Task AutoPlayNextAsync(QQPlayer.Data.Entities.MediaFile endedMedia)
@@ -706,6 +721,10 @@ public partial class PlayerViewModel : ObservableObject
     {
         if (IsFlashActive) _flashEngine.SetVolume(value);
         _manager.SetVolume(value);
+        if (_isInitialized)
+        {
+            _manager.ShowVolumeOsd(value);
+        }
         _volCts?.Cancel();
         var cts = new CancellationTokenSource();
         _volCts = cts;
@@ -730,6 +749,10 @@ public partial class PlayerViewModel : ObservableObject
     {
         if (IsFlashActive) _flashEngine.SetVolume(value ? 0 : Volume);
         _manager.SetMute(value);
+        if (_isInitialized)
+        {
+            _manager.ShowVolumeOsd(value ? 0 : Volume);
+        }
         _volCts?.Cancel();
         var cts = new CancellationTokenSource();
         _volCts = cts;
@@ -763,7 +786,9 @@ public partial class PlayerViewModel : ObservableObject
             IsUpscaleEnabled = false;
             return;
         }
+
         _manager.Pipeline.UpscaleEnabled = value;
+        if (_suppressEnhanceApply) return;
         _manager.Pipeline.ApplyUpscale();
         PersistPipeline();
     }
@@ -775,7 +800,9 @@ public partial class PlayerViewModel : ObservableObject
             IsHdrEnabled = false;
             return;
         }
+
         _manager.Pipeline.HdrEnabled = value;
+        if (_suppressEnhanceApply) return;
         _manager.Pipeline.ApplyHdr();
         PersistPipeline();
     }
@@ -783,6 +810,7 @@ public partial class PlayerViewModel : ObservableObject
     partial void OnInterpolationLevelChanged(int value)
     {
         _manager.Pipeline.Interpolation = (InterpolationLevel)value;
+        if (_suppressEnhanceApply) return;
         _manager.Pipeline.ApplyInterpolation();
         PersistPipeline();
     }
@@ -799,6 +827,29 @@ public partial class PlayerViewModel : ObservableObject
         PersistPipeline();
     }
 
+    public void SyncEnhanceFromSettings(bool upscale, bool hdr, int interpolation)
+    {
+        _suppressEnhanceApply = true;
+        IsUpscaleEnabled = upscale;
+        IsHdrEnabled = hdr;
+        InterpolationLevel = interpolation;
+        _suppressEnhanceApply = false;
+    }
+
+    public void SetRifeTargetMode(string mode)
+    {
+        RifeTargetMode = mode;
+        _manager.Pipeline.RifeEngine.TargetMode = mode;
+        if (InterpolationLevel == (int)QQPlayer.Playback.InterpolationLevel.TensorRtRife)
+        {
+            _manager.Pipeline.ApplyInterpolation();
+            PersistPipeline();
+            return;
+        }
+
+        InterpolationLevel = (int)QQPlayer.Playback.InterpolationLevel.TensorRtRife;
+    }
+
     private void PersistPipeline()
     {
         var settings = _settingsStore.Load();
@@ -813,6 +864,7 @@ public partial class PlayerViewModel : ObservableObject
         settings.UpscaleEnabled = IsUpscaleEnabled;
         settings.HdrEnabled = IsHdrEnabled;
         settings.InterpolationLevel = InterpolationLevel;
+        settings.RifeTargetMode = RifeTargetMode;
         _settingsStore.Save(settings);
     }
 
@@ -823,10 +875,10 @@ public partial class PlayerViewModel : ObservableObject
     private void ToggleFullscreen() => FullscreenRequested?.Invoke();
 
     [RelayCommand]
-    private void VolumeUp() => Volume = Math.Min(100, Volume + 10);
+    private void VolumeUp() => Volume = Math.Min(100, Volume + 5);
 
     [RelayCommand]
-    private void VolumeDown() => Volume = Math.Max(0, Volume - 10);
+    private void VolumeDown() => Volume = Math.Max(0, Volume - 5);
 
     private void RefreshTracks()
     {

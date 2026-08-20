@@ -17,7 +17,30 @@ public sealed class AppSettings
     /// <summary>RTX Video HDR (d3d11vpp + PQ output hint).</summary>
     public bool HdrEnabled { get; set; }
 
+    /// <summary>
+    /// Interpolation mode:
+    /// 0 = Off
+    /// 1 = Standard (tscale oversample)
+    /// 2 = Smooth (tscale mitchell)
+    /// 3 = NVOF (NVIDIA Optical Flow hardware accelerator)
+    /// 4 = TensorRT RIFE (NVIDIA TensorRT deep learning interpolation)
+    /// </summary>
     public int InterpolationLevel { get; set; }
+
+    /// <summary>RIFE AI model: rife-v4.6 | rife-v4.14</summary>
+    public string RifeModel { get; set; } = "rife-v4.6";
+
+    /// <summary>RIFE target FPS mode: 2x (double) | 60 | 120 | 144 | display</summary>
+    public string RifeTargetMode { get; set; } = "60";
+
+    /// <summary>Use FP16 precision for TensorRT RIFE inference.</summary>
+    public bool RifeFp16 { get; set; } = true;
+
+    /// <summary>Target GPU index for TensorRT / NVOF acceleration.</summary>
+    public int RifeGpuId { get; set; } = 0;
+
+    /// <summary>Custom directory for VapourSynth / vs-rife TensorRT runtimes.</summary>
+    public string RifeCustomDirectory { get; set; } = string.Empty;
 
     /// <summary>Default playback speed restored for new playback sessions.</summary>
     public double PlaybackSpeed { get; set; } = 1.0;
@@ -52,10 +75,10 @@ public sealed class AppSettings
     /// <summary>Font size for interactive subtitles (DIPs).</summary>
     public int SubtitleFontSize { get; set; } = 44;
 
-    /// <summary>Translate English subtitle lines with a local GGUF model.</summary>
+    /// <summary>Translate English subtitle lines with a local model.</summary>
     public bool EnableSubtitleTranslation { get; set; }
 
-    /// <summary>hy-mt2-1.8b | hy-mt2-7b | qwen3.5-4b</summary>
+    /// <summary>hy-mt2-1.8b | hy-mt2-1.8b-1.25bit | hy-mt2-7b | opus-mt-en-zh-ct2 | qwen3.5-4b</summary>
     public string SubtitleTranslationModel { get; set; } = "hy-mt2-1.8b";
 
     public string JellyfinServerUrl { get; set; } = string.Empty;

@@ -75,6 +75,12 @@ public sealed class PlaybackManager : IDisposable
         _player.PlaybackEnded += OnPlayerEnded;
         _player.LoadFailed += msg => ErrorOccurred?.Invoke(msg);
         _player.FileReady += OnPlayerFileReady;
+        _player.StatsInterpolationInfoProvider = () =>
+        {
+            var src = _player.GetSourceFps();
+            var disp = _player.GetDisplayFps();
+            return _pipeline.GetInterpolationStats(src, disp);
+        };
     }
 
     private void OnPlayerFileReady()
@@ -82,9 +88,27 @@ public sealed class PlaybackManager : IDisposable
         var session = Interlocked.Read(ref _playbackSessionId);
         if (session != _pendingReadySessionId || session == _notifiedReadySessionId || CurrentMedia is null) return;
         _notifiedReadySessionId = session;
+        _ = ApplyEnhancementsAfterLoadAsync(session);
         StartSaveTimer();
         FileReady?.Invoke();
         MediaLoaded?.Invoke(CurrentMedia, _player.Position ?? 0);
+    }
+
+    private async Task ApplyEnhancementsAfterLoadAsync(long session)
+    {
+        // Do not issue filter commands from inside mpv's FILE_LOADED callback.
+        // VapourSynth and d3d11vpp can synchronously reconfigure native video
+        // output; yielding lets the event pump finish before that reconfiguration.
+        await Task.Delay(100).ConfigureAwait(false);
+        if (session != CurrentSessionId || CurrentMedia is null) return;
+        try
+        {
+            _pipeline.ApplyAll();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to apply playback enhancements after file load");
+        }
     }
 
     /// <summary>Resume point for a file, or null when it should start from the beginning.</summary>
@@ -146,7 +170,7 @@ public sealed class PlaybackManager : IDisposable
             _notifiedReadySessionId = -1;
             _pipeline.ApplyDecodeMode();
             _player.Load(media.Path, startPosition);
-            _pipeline.ApplyAll();
+            _player.Play();
             token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -221,6 +245,7 @@ public sealed class PlaybackManager : IDisposable
     public void Seek(double seconds) => _player.Seek(seconds);
     public void SeekRelative(double seconds) => _player.SeekRelative(seconds);
     public void SetVolume(double volume) => _player.SetVolume(volume);
+    public void ShowVolumeOsd(double volume) => _player.ShowVolumeOsd(volume);
     public double? GetVolume() => _player.GetVolume();
     public void SetMute(bool mute) => _player.SetMute(mute);
     public void SetSpeed(double speed) => _player.SetSpeed(speed);
@@ -336,6 +361,9 @@ public sealed class PlaybackManager : IDisposable
         lock (_gate) pending = _pendingProgressWrite;
         return pending.WaitAsync(ct);
     }
+
+    /// <summary>Toggles on-screen display of real-time playback statistics (Shift + I / i).</summary>
+    public void ToggleStats() => _player.ToggleStats();
 
     public void Dispose()
     {

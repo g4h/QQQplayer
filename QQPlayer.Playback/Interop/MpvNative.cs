@@ -139,6 +139,9 @@ internal static partial class MpvNative
     public static extern int mpv_command(IntPtr ctx, IntPtr args);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int mpv_command_async(IntPtr ctx, ulong replyUserdata, IntPtr args);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int mpv_command_string(IntPtr ctx, [MarshalAs(UnmanagedType.LPStr)] string args);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -226,6 +229,32 @@ internal static partial class MpvNative
         {
             foreach (var a in allocs) Marshal.FreeCoTaskMem(a);
         }
+    }
+
+    public static int CommandAsync(IntPtr ctx, IReadOnlyList<string> args)
+    {
+        var utf8 = new IntPtr[args.Count + 1];
+        var allocs = new List<IntPtr>(args.Count);
+        for (var i = 0; i < args.Count; i++)
+        {
+            var ptr = Marshal.StringToCoTaskMemUTF8(args[i]);
+            allocs.Add(ptr);
+            utf8[i] = ptr;
+        }
+        utf8[args.Count] = IntPtr.Zero;
+        var array = Marshal.AllocHGlobal(IntPtr.Size * utf8.Length);
+        Marshal.Copy(utf8, 0, array, utf8.Length);
+        var err = mpv_command_async(ctx, 0, array);
+        // mpv reads the argv asynchronously; free after the command has had time to copy it.
+        _ = Task.Delay(TimeSpan.FromMinutes(2)).ContinueWith(_ =>
+        {
+            try { Marshal.FreeHGlobal(array); } catch { }
+            foreach (var a in allocs)
+            {
+                try { Marshal.FreeCoTaskMem(a); } catch { }
+            }
+        });
+        return err;
     }
 
     public static string? ErrorString(int error)

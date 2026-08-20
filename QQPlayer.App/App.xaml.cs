@@ -104,6 +104,12 @@ public partial class App : Application
         pipeline.UpscaleEnabled = saved.UpscaleEnabled;
         pipeline.HdrEnabled = saved.HdrEnabled;
         pipeline.Interpolation = (InterpolationLevel)saved.InterpolationLevel;
+        pipeline.RifeEngine.SetCustomDirectory(saved.RifeCustomDirectory);
+        pipeline.RifeEngine.Model = saved.RifeModel;
+        pipeline.RifeEngine.TargetMode = saved.RifeTargetMode;
+        pipeline.RifeEngine.UseFp16 = saved.RifeFp16;
+        pipeline.RifeEngine.GpuDeviceId = saved.RifeGpuId;
+        pipeline.RifeEngine.PrepareProcessEnvironment();
         pipeline.ApplyDecodeMode();
         player.SetVolume(saved.Volume);
         player.SetMute(saved.IsMuted);
@@ -130,6 +136,7 @@ public partial class App : Application
         var flashEngine = new FlashPlaybackEngine(history, Logger);
         var subtitleTranslator = new SubtitleTranslationService(Logger);
         var subtitleLookahead = new SubtitleLookahead(Logger);
+        var rifeRuntime = new RifeRuntimeManager(saved, Logger);
         var dispatcherQueue = DispatcherQueue.GetForCurrentThread();
         subtitleTranslator.ConfirmDownloadAsync = (option, ct) => ConfirmModelDownloadAsync(option, dispatcherQueue, ct);
         Services.Register<IDictionaryService>(() => dictionaryService);
@@ -144,11 +151,12 @@ public partial class App : Application
         Services.Register(() => flashEngine);
         Services.Register(() => subtitleTranslator);
         Services.Register(() => subtitleLookahead);
+        Services.Register(() => rifeRuntime);
         Services.Register(() => new HomeViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new FavoritesViewModel(library, dispatcherQueue));
         Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
         Services.Register(() => new PlayerViewModel(playbackManager, playbackQueue, flashEngine, library, dispatcherQueue, settingsStore, subtitleTranslator, subtitleLookahead));
-        Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue, subtitleTranslator));
+        Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue, subtitleTranslator, rifeRuntime));
         Services.Register(() => new VideoSurfaceHost());
 
         // ---- Window ----

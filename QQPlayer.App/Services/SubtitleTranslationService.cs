@@ -11,7 +11,7 @@ using QQPlayer.Core.Services;
 
 namespace QQPlayer.App.Services;
 
-/// <summary>Loads a local GGUF model and translates English subtitle lines to Simplified Chinese.</summary>
+/// <summary>Loads a local GGUF or Opus-MT model and translates English subtitle lines to Simplified Chinese.</summary>
 public sealed class SubtitleTranslationService : IDisposable
 {
     private static readonly Regex ThinkBlock = new(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -30,6 +30,7 @@ public sealed class SubtitleTranslationService : IDisposable
     private LLamaWeights? _weights;
     private ModelParams? _modelParams;
     private StatelessExecutor? _executor;
+    private OpusMtTranslationEngine? _opusEngine;
     private bool _disposed;
     private static int _nativeConfigured;
     private static string _lastLlamaLog = string.Empty;
@@ -50,9 +51,13 @@ public sealed class SubtitleTranslationService : IDisposable
     public string DescribeAvailability(string modelId)
     {
         var option = SubtitleLlmCatalog.Find(modelId);
-        var path = SubtitleLlmCatalog.FindGguf(modelId);
+        var path = SubtitleLlmCatalog.FindInstalled(modelId);
         if (path is not null)
+        {
+            if (option is { IsGguf: false })
+                return "已安装 " + (option.DisplayName);
             return "已找到 " + Path.GetFileName(path);
+        }
         var size = option is null ? "" : SubtitleModelDownloader.FormatSizeMb(option.ApproxMb);
         return string.IsNullOrEmpty(size)
             ? "未安装，开启翻译后将自动下载"
@@ -69,7 +74,7 @@ public sealed class SubtitleTranslationService : IDisposable
             var token = linked.Token;
             LastPrepareCancelled = false;
             var option = SubtitleLlmCatalog.Find(modelId) ?? throw new InvalidOperationException("未知模型");
-            var path = SubtitleLlmCatalog.FindGguf(option.Id);
+            var path = SubtitleLlmCatalog.FindInstalled(option.Id);
             if (path is null)
             {
                 SubtitleModelDownloader.EnsureDiskSpace(SubtitleLlmCatalog.ExpectedFolder(option.Id), option);
@@ -90,7 +95,9 @@ public sealed class SubtitleTranslationService : IDisposable
 
             lock (_loadGate)
             {
-                if (_loadedId == option.Id && _loadedPath == path && _executor is not null)
+                var already = _loadedId == option.Id && _loadedPath == path
+                    && (option.IsGguf ? _executor is not null : _opusEngine is not null);
+                if (already)
                 {
                     SetStatus("已就绪 · " + option.DisplayName, ready: true);
                     return;
@@ -156,16 +163,17 @@ public sealed class SubtitleTranslationService : IDisposable
         var token = _lifecycleCts.Token;
         await EnsureReadyAsync(modelId, token).ConfigureAwait(false);
         StatelessExecutor? executor;
+        OpusMtTranslationEngine? opus;
         lock (_loadGate)
         {
             executor = _executor;
+            opus = _opusEngine;
         }
-        if (executor is null)
+        if (executor is null && opus is null)
             return null;
 
         var option = SubtitleLlmCatalog.Find(modelId);
         var family = option?.Family ?? "hymt";
-        var prompt = BuildPrompt(family, cleaned);
 
         await _inferGate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -173,27 +181,37 @@ public sealed class SubtitleTranslationService : IDisposable
             if (_cache.TryGetValue(cacheKey, out cached))
                 return cached;
 
-            var inferParams = new InferenceParams
+            string? translated;
+            if (opus is not null)
             {
-                MaxTokens = family == "qwen" ? 128 : 96,
-                AntiPrompts = family == "qwen"
-                    ? new[] { "<|im_end|>", "<|endoftext|>" }
-                    : new[] { "<|im_end|>", "<|endoftext|>", "<|extra_0|>" },
-                SamplingPipeline = new DefaultSamplingPipeline
+                translated = opus.Translate(cleaned);
+                translated = CleanOutput(translated);
+            }
+            else
+            {
+                var prompt = BuildPrompt(family, cleaned);
+                var inferParams = new InferenceParams
                 {
-                    Temperature = 0.1f,
-                    RepeatPenalty = 1.08f
-                }
-            };
+                    MaxTokens = family == "qwen" ? 128 : 96,
+                    AntiPrompts = family == "qwen"
+                        ? new[] { "<|im_end|>", "<|endoftext|>" }
+                        : new[] { "<|im_end|>", "<|endoftext|>", "<|extra_0|>" },
+                    SamplingPipeline = new DefaultSamplingPipeline
+                    {
+                        Temperature = 0.1f,
+                        RepeatPenalty = 1.08f
+                    }
+                };
 
-            var sb = new StringBuilder();
-            await foreach (var tokenText in executor.InferAsync(prompt, inferParams, token).ConfigureAwait(false))
-            {
-                sb.Append(tokenText);
-                if (sb.Length > 500) break;
+                var sb = new StringBuilder();
+                await foreach (var tokenText in executor!.InferAsync(prompt, inferParams, token).ConfigureAwait(false))
+                {
+                    sb.Append(tokenText);
+                    if (sb.Length > 500) break;
+                }
+                translated = CleanOutput(sb.ToString());
             }
 
-            var translated = CleanOutput(sb.ToString());
             if (string.IsNullOrWhiteSpace(translated))
                 return null;
 
@@ -237,15 +255,28 @@ public sealed class SubtitleTranslationService : IDisposable
     {
         lock (_loadGate)
         {
-            if (_loadedId == modelId && _loadedPath == path && _executor is not null)
+            var option = SubtitleLlmCatalog.Find(modelId);
+            var ready = _loadedId == modelId && _loadedPath == path
+                && (option is { IsGguf: false } ? _opusEngine is not null : _executor is not null);
+            if (ready)
             {
-                SetStatus("已就绪 · " + (SubtitleLlmCatalog.Find(modelId)?.DisplayName ?? modelId), ready: true);
+                SetStatus("已就绪 · " + (option?.DisplayName ?? modelId), ready: true);
                 return;
             }
 
             DisposeModel_NoLock();
             try
             {
+                if (option is { IsGguf: false })
+                {
+                    _opusEngine = new OpusMtTranslationEngine(path);
+                    _loadedId = modelId;
+                    _loadedPath = path;
+                    SetStatus("已就绪 · " + option.DisplayName, ready: true);
+                    _logger.LogInformation("Loaded Opus-MT model {Model} from {Path}", modelId, path);
+                    return;
+                }
+
                 EnsureNativeConfigured(_logger);
                 var weights = LoadWeights(path);
                 var parameters = new ModelParams(path)
@@ -261,7 +292,7 @@ public sealed class SubtitleTranslationService : IDisposable
                 _executor = executor;
                 _loadedId = modelId;
                 _loadedPath = path;
-                SetStatus("已就绪 · " + (SubtitleLlmCatalog.Find(modelId)?.DisplayName ?? modelId), ready: true);
+                SetStatus("已就绪 · " + (option?.DisplayName ?? modelId), ready: true);
                 _logger.LogInformation("Loaded subtitle LLM {Model} from {Path}", modelId, path);
             }
             catch (Exception ex)
@@ -269,7 +300,7 @@ public sealed class SubtitleTranslationService : IDisposable
                 DisposeModel_NoLock();
                 var detail = string.IsNullOrWhiteSpace(_lastLlamaLog) ? ex.Message : _lastLlamaLog.Trim();
                 SetStatus("加载失败：" + Truncate(detail, 160), ready: false);
-                _logger.LogWarning(ex, "Failed to load subtitle LLM {Model} from {Path}. llama: {LlamaLog}", modelId, path, _lastLlamaLog);
+                _logger.LogWarning(ex, "Failed to load subtitle model {Model} from {Path}. llama: {LlamaLog}", modelId, path, _lastLlamaLog);
             }
         }
     }
@@ -337,8 +368,10 @@ public sealed class SubtitleTranslationService : IDisposable
     {
         try { _executor = null; } catch { }
         try { _weights?.Dispose(); } catch { }
+        try { _opusEngine?.Dispose(); } catch { }
         _weights = null;
         _modelParams = null;
+        _opusEngine = null;
         _loadedId = null;
         _loadedPath = null;
         IsModelReady = false;

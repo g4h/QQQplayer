@@ -185,6 +185,8 @@ public sealed class MpvInstance : IDisposable
 
     public int TryCommand(params string[] args) => MpvNative.Command(_handle, args);
 
+    public int TryCommandAsync(params string[] args) => MpvNative.CommandAsync(_handle, args);
+
     // ---------- Properties ----------
 
     public void SetPropertyDouble(string name, double value)

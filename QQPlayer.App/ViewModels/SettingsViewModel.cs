@@ -32,6 +32,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly JellyfinClient _jellyfin;
     private readonly DispatcherQueue _dispatcher;
     private readonly SubtitleTranslationService _translator;
+    private readonly RifeRuntimeManager _rifeManager;
 
     public ObservableCollection<LibraryFolderViewModel> Folders { get; } = new();
     public ObservableCollection<HiddenFolderViewModel> HiddenFolders { get; } = new();
@@ -47,8 +48,8 @@ public partial class SettingsViewModel : ObservableObject
     public string GpuSummary => GpuInfo.GetAdapterSummary();
     public bool InterpolationEngineAvailable => true;
     public string InterpolationEngineName => "mpv 运动插帧";
-    public bool RifeAvailable => _playback.Pipeline.InterpolationEngine.IsAvailable;
-    public string RifeEngineName => _playback.Pipeline.InterpolationEngine.Name;
+    public bool RifeAvailable => _rifeManager.GetStatus().IsReadyForTensorRt || _rifeManager.GetStatus().IsReadyForNvof;
+    public string RifeEngineName => "NVIDIA TensorRT RIFE & NVOF";
 
     [ObservableProperty]
     private int decodeModeIndex;
@@ -61,6 +62,27 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private int interpolationLevel;
+
+    [ObservableProperty]
+    private int rifeModelIndex;
+
+    [ObservableProperty]
+    private int rifeTargetModeIndex;
+
+    [ObservableProperty]
+    private bool rifeFp16 = true;
+
+    [ObservableProperty]
+    private string rifeStatusSummary = string.Empty;
+
+    [ObservableProperty]
+    private bool isRifeConfiguring;
+
+    [ObservableProperty]
+    private double rifeConfigProgress;
+
+    [ObservableProperty]
+    private string rifeConfigStatus = string.Empty;
 
     [ObservableProperty]
     private bool compatibilityMode;
@@ -111,16 +133,16 @@ public partial class SettingsViewModel : ObservableObject
     private bool jellyfinIgnoreCert = true;
 
     [ObservableProperty]
-    private bool jellyfinBusy;
+    private string jellyfinStatus = "未连接";
 
     [ObservableProperty]
-    private string jellyfinStatus = string.Empty;
+    private bool jellyfinBusy;
 
     public event Action? AddFolderRequested;
 
     public bool JellyfinConnected => _jellyfin.IsConnected;
 
-    public SettingsViewModel(MediaLibraryService library, PlaybackManager playback, SettingsStore settingsStore, JellyfinClient jellyfin, DispatcherQueue dispatcher, SubtitleTranslationService translator)
+    public SettingsViewModel(MediaLibraryService library, PlaybackManager playback, SettingsStore settingsStore, JellyfinClient jellyfin, DispatcherQueue dispatcher, SubtitleTranslationService translator, RifeRuntimeManager rifeManager)
     {
         _library = library;
         _playback = playback;
@@ -128,6 +150,7 @@ public partial class SettingsViewModel : ObservableObject
         _jellyfin = jellyfin;
         _dispatcher = dispatcher;
         _translator = translator;
+        _rifeManager = rifeManager;
         _translator.StatusChanged += () => _dispatcher.TryEnqueue(() =>
             SubtitleTranslationStatus = _translator.Status);
 
@@ -143,6 +166,16 @@ public partial class SettingsViewModel : ObservableObject
         UpscaleEnabled = settings.UpscaleEnabled;
         HdrEnabled = settings.HdrEnabled;
         InterpolationLevel = settings.InterpolationLevel;
+        RifeModelIndex = settings.RifeModel == "rife-v4.14" ? 1 : 0;
+        RifeTargetModeIndex = settings.RifeTargetMode switch
+        {
+            "120" => 1,
+            "144" => 2,
+            "2x" => 3,
+            _ => 0
+        };
+        RifeFp16 = settings.RifeFp16;
+        RefreshRifeStatus();
         ShowHiddenFolders = settings.ShowHiddenFolders;
         SkipBackwardSeconds = settings.SkipBackwardSeconds > 0 ? settings.SkipBackwardSeconds : 10;
         SkipForwardSeconds = settings.SkipForwardSeconds > 0 ? settings.SkipForwardSeconds : 10;
@@ -275,7 +308,20 @@ public partial class SettingsViewModel : ObservableObject
         settings.UpscaleEnabled = UpscaleEnabled;
         settings.HdrEnabled = HdrEnabled;
         settings.InterpolationLevel = InterpolationLevel;
-        settings.ShowHiddenFolders = ShowHiddenFolders;
+        settings.RifeModel = RifeModelIndex == 1 ? "rife-v4.14" : "rife-v4.6";
+        settings.RifeTargetMode = RifeTargetModeIndex switch
+        {
+            1 => "120",
+            2 => "144",
+            3 => "2x",
+            _ => "60"
+        };
+        settings.RifeFp16 = RifeFp16;
+        _settingsStore.Save(settings);
+
+        _rifeManager.SyncFromSettings();
+        RefreshRifeStatus();
+        ThemeManager.ApplySkin(ThemeSkin);
         settings.SkipBackwardSeconds = SkipBackwardSeconds > 0 ? SkipBackwardSeconds : 10;
         settings.SkipForwardSeconds = SkipForwardSeconds > 0 ? SkipForwardSeconds : 10;
         settings.AutoPlayNext = AutoPlayNext;
@@ -300,12 +346,18 @@ public partial class SettingsViewModel : ObservableObject
 
         RefreshTranslationStatus();
 
+        try
+        {
+            App.Services.Resolve<PlayerViewModel>()
+                ?.SyncEnhanceFromSettings(UpscaleEnabled, HdrEnabled, InterpolationLevel);
+        }
+        catch { }
+
         _playback.Pipeline.DecodeMode = ToHwDecMode(DecodeModeIndex);
         _playback.Pipeline.UpscaleEnabled = UpscaleEnabled;
         _playback.Pipeline.HdrEnabled = HdrEnabled;
-        _playback.Pipeline.ApplyUpscale();
         _playback.Pipeline.Interpolation = (InterpolationLevel)InterpolationLevel;
-        _playback.Pipeline.ApplyInterpolation();
+        _playback.Pipeline.ApplyAll();
     }
 
     public void SelectSkin(string skinId)
@@ -360,6 +412,76 @@ public partial class SettingsViewModel : ObservableObject
                 ? _translator.DescribeAvailability(SubtitleTranslationModel)
                 : _translator.Status
             : _translator.DescribeAvailability(SubtitleTranslationModel);
+    }
+
+    public void RefreshRifeStatus()
+    {
+        var status = _rifeManager.GetStatus();
+        if (!status.IsNvidiaGpuDetected)
+        {
+            RifeStatusSummary = "未检测到 NVIDIA 独立显卡（TensorRT 与 NVOF 需 NVIDIA GPU）";
+            return;
+        }
+
+        if (status.IsReadyForTensorRt && status.IsReadyForNvof)
+        {
+            RifeStatusSummary = $"环境就绪（已就绪 TensorRT RIFE [{_settingsStore.Load().RifeModel}] 与 NVOF 硬件光流加速）";
+        }
+        else if (status.IsReadyForTensorRt)
+        {
+            RifeStatusSummary = $"TensorRT RIFE 已就绪（模型：{_settingsStore.Load().RifeModel}）";
+        }
+        else if (status.IsReadyForNvof)
+        {
+            RifeStatusSummary = "NVIDIA NVOF 硬件光流已就绪";
+        }
+        else
+        {
+            RifeStatusSummary = "TensorRT RIFE 未就绪：需要 VapourSynth + vstrt/vsmlrt 插件 + .onnx/.engine 模型。vs-rife（ncnn）不能当 TensorRT 用。";
+        }
+    }
+
+    public async Task ConfigureRifeRuntimeAsync()
+    {
+        if (IsRifeConfiguring) return;
+        IsRifeConfiguring = true;
+        RifeConfigProgress = 0;
+        RifeConfigStatus = "正在初始化环境…";
+
+        var progress = new Progress<(double Progress, string Status)>(p =>
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                RifeConfigProgress = p.Progress * 100;
+                RifeConfigStatus = p.Status;
+            });
+        });
+
+        try
+        {
+            await _rifeManager.InstallRuntimeAsync(progress);
+            RefreshRifeStatus();
+        }
+        finally
+        {
+            IsRifeConfiguring = false;
+        }
+    }
+
+    public void OpenRifeFolder()
+    {
+        var dir = _rifeManager.Engine.GetPrimaryRuntimeDirectory();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = dir,
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     public void OpenModelsFolder()

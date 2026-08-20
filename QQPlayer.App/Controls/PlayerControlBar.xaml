@@ -175,8 +175,16 @@
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutSubItem x:Name="EnhanceInterpMenu" Style="{StaticResource OverlayMenuFlyoutSubItemStyle}" Text="运动插帧">
                                     <MenuFlyoutItem x:Name="InterpOffItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="关闭" Tag="0" Click="OnEnhanceInterpClick" />
-                                    <MenuFlyoutItem x:Name="Interp60Item" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="标准 (60fps)" Tag="1" Click="OnEnhanceInterpClick" />
-                                    <MenuFlyoutItem x:Name="InterpHighItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="流畅 (高刷新)" Tag="2" Click="OnEnhanceInterpClick" />
+                                    <MenuFlyoutItem x:Name="Interp60Item" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="基础平滑 (Oversample 消除抖动)" Tag="1" Click="OnEnhanceInterpClick" />
+                                    <MenuFlyoutItem x:Name="InterpHighItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="高刷平滑 (Mitchell 动态插值)" Tag="2" Click="OnEnhanceInterpClick" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem x:Name="InterpNvofItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="⚡ NVIDIA NVOF 硬件光流 (2× 极速)" Tag="3" Click="OnEnhanceInterpClick" />
+                                    <MenuFlyoutSubItem x:Name="EnhanceRifeSubMenu" Style="{StaticResource OverlayMenuFlyoutSubItemStyle}" Text="🧠 NVIDIA TensorRT RIFE AI">
+                                        <MenuFlyoutItem x:Name="InterpRife2xItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="2× 原帧倍频 (24→48, 30→60)" Tag="2x" Click="OnEnhanceRifeModeClick" />
+                                        <MenuFlyoutItem x:Name="InterpRife60Item" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="60 FPS (标准流畅)" Tag="60" Click="OnEnhanceRifeModeClick" />
+                                        <MenuFlyoutItem x:Name="InterpRife120Item" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="120 FPS (高刷显示器)" Tag="120" Click="OnEnhanceRifeModeClick" />
+                                        <MenuFlyoutItem x:Name="InterpRife144Item" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="144 FPS (电竞高刷)" Tag="144" Click="OnEnhanceRifeModeClick" />
+                                    </MenuFlyoutSubItem>
                                 </MenuFlyoutSubItem>
                                 <MenuFlyoutSubItem x:Name="EnhanceDecodeMenu" Style="{StaticResource OverlayMenuFlyoutSubItemStyle}" Text="硬件解码">
                                     <MenuFlyoutItem x:Name="DecodeAutoItem" Style="{StaticResource OverlayMenuFlyoutItemStyle}" Text="自动 (NVDEC→D3D11VA→软解)" Tag="0" Click="OnEnhanceDecodeClick" />

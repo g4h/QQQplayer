@@ -66,6 +66,7 @@ public static class Program
         await AdjacentMediaAsync();
         await FavoriteFoldersTestAsync();
         await MoveRootFolderTestAsync();
+        await RifeAndNvofInterpolationTestsAsync();
         SubtitleCueTests();
 
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
@@ -617,6 +618,68 @@ public static class Program
 
         var def7 = await dict.LookupAsync("running");
         Check("dict-lemma-ing", def7 is not null && (def7.BaseWord == "run" || def7.Word == "running"));
+    }
+
+    private static async Task RifeAndNvofInterpolationTestsAsync()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "qplayer-rife-verify-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var engine = new QQPlayer.Playback.RifeTensorRtEngine();
+            engine.SetCustomDirectory(tempDir);
+            engine.Model = "rife-v4.6";
+            engine.TargetMode = "60";
+            engine.UseFp16 = true;
+            engine.GpuDeviceId = 0;
+
+            // 1. Availability check before plugins exist
+            var statusInitial = engine.GetStatus();
+            Check("rife-initial-unavailable", !statusInitial.IsReadyForTensorRt && !statusInitial.IsReadyForNvof);
+
+            // 2. Generate TensorRT script
+            var trtScript = engine.GenerateScript(QQPlayer.Playback.InterpolationLevel.TensorRtRife);
+            Check("rife-script-generated", trtScript is not null && File.Exists(trtScript));
+            if (trtScript is not null && File.Exists(trtScript))
+            {
+                var content = await File.ReadAllTextAsync(trtScript);
+                Check("rife-script-contains-trt", content.Contains("vsmlrt.RIFE") || content.Contains("Backend.TRT") || (content.Contains("core.rife.RIFE") && content.Contains("trt=True")));
+            }
+
+            // 3. Generate NVOF script
+            var nvofScript = engine.GenerateScript(QQPlayer.Playback.InterpolationLevel.Nvof);
+            Check("nvof-script-generated", nvofScript is not null && File.Exists(nvofScript));
+            if (nvofScript is not null && File.Exists(nvofScript))
+            {
+                var content = await File.ReadAllTextAsync(nvofScript);
+                Check("nvof-script-contains-nvof",
+                    content.Contains("core.nvof.GetFlow") && content.Contains("core.nvof.Compensate") && content.Contains("NCNN_VK"));
+            }
+
+            // 4. Simulate plugins and models
+            var pluginsDir = Path.Combine(tempDir, "plugins");
+            var modelsDir = Path.Combine(tempDir, "models", "rife-v4.6");
+            Directory.CreateDirectory(pluginsDir);
+            Directory.CreateDirectory(modelsDir);
+            await File.WriteAllTextAsync(Path.Combine(tempDir, "vapoursynth.dll"), "fake-vs");
+            await File.WriteAllTextAsync(Path.Combine(pluginsDir, "vs-rife.dll"), "fake-ncnn");
+            await File.WriteAllTextAsync(Path.Combine(modelsDir, "README.txt"), "not a model");
+            var statusNcnn = engine.GetStatus();
+            Check("rife-ncnn-not-tensorrt", !statusNcnn.IsReadyForTensorRt);
+
+            await File.WriteAllTextAsync(Path.Combine(pluginsDir, "vs_rife_trt.dll"), "fake-rife");
+            await File.WriteAllTextAsync(Path.Combine(pluginsDir, "vs_nvof.dll"), "fake-nvof");
+            await File.WriteAllTextAsync(Path.Combine(modelsDir, "flownet.onnx"), "fake-weights");
+
+            var statusReady = engine.GetStatus();
+            Check("rife-ready-after-install", statusReady.IsReadyForTensorRt && statusReady.IsReadyForNvof);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
     }
 
     private sealed class FakeProbe : IMediaProbe

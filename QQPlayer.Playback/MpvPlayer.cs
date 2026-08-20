@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using QQPlayer.Playback.Interop;
 
@@ -51,9 +52,18 @@ public sealed class MpvPlayer : IDisposable
         _mpv.SetOption("gpu-api", "d3d11");
         // Direct rendering into decoder surfaces can keep a stale DPB across pause/resume.
         try { _mpv.SetOption("vd-lavc-dr", "no"); } catch { }
-        // We own the UI: no mpv OSD, no built-in bindings.
+        // We own the UI: no mpv OSC. Enable OSD for stats HUD.
         _mpv.SetOption("osc", "no");
-        _mpv.SetOption("osd-level", "0");
+        _mpv.SetOption("osd-level", "1");
+        _mpv.SetOption("osd-font-size", "22");
+        _mpv.SetOption("osd-align-x", "left");
+        _mpv.SetOption("osd-align-y", "top");
+        _mpv.SetOption("osd-margin-x", "24");
+        _mpv.SetOption("osd-margin-y", "24");
+        _mpv.SetOption("osd-color", "#FFFFFF");
+        _mpv.SetOption("osd-border-color", "#111827");
+        _mpv.SetOption("osd-border-size", "2.5");
+        _mpv.SetOption("osd-shadow-offset", "1.5");
         _mpv.SetOption("input-default-bindings", "no");
         _mpv.SetOption("input-vo-keyboard", "no");
         // The embedding HWND owns the cursor; otherwise vo/gpu-next leaves IDC_APPSTARTING.
@@ -124,6 +134,7 @@ public sealed class MpvPlayer : IDisposable
             _pendingSeek = null;
             _mpv.Command("seek", s.ToString(System.Globalization.CultureInfo.InvariantCulture), "absolute");
         }
+        _mpv.SetPropertyFlag("pause", false);
         SetState(PlaybackState.Playing);
         FileReady?.Invoke();
     }
@@ -183,7 +194,9 @@ public sealed class MpvPlayer : IDisposable
         _logger?.LogInformation("Loading file: {File} (resume: {Start}s)", filePath, startPosition ?? 0);
         try
         {
+            _mpv.SetPropertyFlag("pause", false);
             _mpv.Command("loadfile", filePath, "replace");
+            SetState(PlaybackState.Playing);
         }
         catch (InvalidOperationException ex)
         {
@@ -263,6 +276,16 @@ public sealed class MpvPlayer : IDisposable
 
     public void SetVolume(double volume) => _mpv.SetPropertyDouble("volume", Math.Clamp(volume, 0, 100));
     public double? GetVolume() => _mpv.GetPropertyDouble("volume");
+
+    /// <summary>Displays a visual volume badge in the top-left corner of the video viewport.</summary>
+    public void ShowVolumeOsd(double volume)
+    {
+        var volInt = (int)Math.Round(Math.Clamp(volume, 0, 100));
+        var isMute = _mpv.GetPropertyFlag("mute") ?? false;
+        var text = isMute ? "🔇 静音 (0%)" : $"🔊 音量: {volInt}%";
+        _mpv.SetPropertyInt64("osd-level", 1);
+        _mpv.TryCommand("show-text", text, "1500");
+    }
 
     public void SetMute(bool mute) => _mpv.SetPropertyFlag("mute", mute);
     public bool? GetMute() => _mpv.GetPropertyFlag("mute");
@@ -374,18 +397,59 @@ public sealed class MpvPlayer : IDisposable
     /// so the NVIDIA driver can inject HDR (requires RTX Video HDR in the NVIDIA App).
     /// </summary>
     public bool SetVideoEnhancements(bool upscale, bool hdr)
-    {
-        var vf = _mpv.GetPropertyString("vf") ?? string.Empty;
-        if (vf.Contains("d3d11vpp", StringComparison.OrdinalIgnoreCase))
-            _mpv.TryCommand("vf", "remove", "d3d11vpp");
+        => SetEnhanceFilterChain(null, upscale, hdr);
 
-        bool applied = true;
+    public bool SetUpscale(bool enabled) => SetVideoEnhancements(enabled, hdr: false);
+
+    /// <summary>
+    /// Mounts or unmounts a VapourSynth filter script for RIFE TensorRT or NVOF interpolation.
+    /// </summary>
+    public bool SetVapourSynthFilter(bool enabled, string? scriptPath, int bufferedFrames = 3, int concurrentFrames = 1)
+        => SetEnhanceFilterChain(enabled ? scriptPath : null, upscale: false, hdr: false, bufferedFrames, concurrentFrames);
+
+    /// <summary>
+    /// Atomically replaces the vf chain. Interpolation (VapourSynth) runs first at native
+    /// resolution, then RTX VSR / HDR via d3d11vpp. One <c>vf set</c> avoids tearing down
+    /// one NVIDIA filter while the other is still live.
+    /// </summary>
+    public bool SetEnhanceFilterChain(
+        string? vapoursynthScript,
+        bool upscale,
+        bool hdr,
+        int bufferedFrames = 3,
+        int concurrentFrames = 1)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(vapoursynthScript) && File.Exists(vapoursynthScript))
+        {
+            var path = vapoursynthScript.Replace('\\', '/');
+            parts.Add($"@rife_filter:vapoursynth=file=\"{path}\":buffered-frames={bufferedFrames}:concurrent-frames={concurrentFrames}");
+        }
+
         if (upscale || hdr)
         {
             var scale = upscale ? "2" : "1";
             var fmt = hdr ? ":format=rgba16f" : string.Empty;
-            applied = _mpv.TryCommand("vf", "add", $"d3d11vpp=scale={scale}:scaling-mode=nvidia{fmt}") >= 0;
+            parts.Add($"d3d11vpp=scale={scale}:scaling-mode=nvidia{fmt}");
         }
+
+        var spec = string.Join(",", parts);
+        int err;
+        if (string.IsNullOrEmpty(spec))
+        {
+            err = _mpv.TryCommand("vf", "clr", "");
+        }
+        else if (parts.Exists(p => p.Contains("vapoursynth", StringComparison.OrdinalIgnoreCase)))
+        {
+            // VapourSynth + TensorRT init can take a long time (DLL search / engine compile).
+            // Never do that as a synchronous mpv_command on the UI thread.
+            err = _mpv.TryCommandAsync("vf", "set", spec);
+        }
+        else
+        {
+            err = _mpv.TryCommand("vf", "set", spec);
+        }
+        var ok = err >= 0;
 
         TrySetFlag("target-colorspace-hint", hdr);
         if (hdr)
@@ -400,10 +464,9 @@ public sealed class MpvPlayer : IDisposable
             TrySetString("target-prim", "auto");
             TrySetString("target-trc", "auto");
         }
-        return applied;
-    }
 
-    public bool SetUpscale(bool enabled) => SetVideoEnhancements(enabled, hdr: false);
+        return ok;
+    }
 
     private void TrySetFlag(string name, bool value)
     {
@@ -418,10 +481,102 @@ public sealed class MpvPlayer : IDisposable
     /// <summary>Screenshot into an image file (used by the app's capture shortcut).</summary>
     public void Screenshot(string filePath) => _mpv.Command("screenshot-to-file", filePath);
 
+    public Func<(string Description, double FilterFps)>? StatsInterpolationInfoProvider { get; set; }
+
+    public double GetSourceFps() => _mpv.GetPropertyDouble("container-fps") ?? _mpv.GetPropertyDouble("video-params/fps") ?? 0;
+    public double GetDisplayFps() => _mpv.GetPropertyDouble("estimated-display-fps") ?? _mpv.GetPropertyDouble("display-fps") ?? 0;
+    public int GetVideoWidth() => (int)(_mpv.GetPropertyInt64("video-params/w") ?? _mpv.GetPropertyInt64("width") ?? 0);
+    public int GetVideoHeight() => (int)(_mpv.GetPropertyInt64("video-params/h") ?? _mpv.GetPropertyInt64("height") ?? 0);
+
+    private int _statsStep;
+    private System.Threading.Timer? _statsTimer;
+
+    /// <summary>Toggles native mpv stats page and Qplayer performance HUD (Shift + I / i).</summary>
+    public void ToggleStats()
+    {
+        _statsStep = (_statsStep + 1) % 3;
+
+        if (_statsStep == 1)
+        {
+            // Mode 1: Display comprehensive Qplayer OSD HUD persistently
+            StartStatsHudTimer();
+            UpdateStatsHud();
+        }
+        else if (_statsStep == 2)
+        {
+            // Mode 2: mpv native stats.lua full diagnostics
+            StopStatsHudTimer();
+            _mpv.TryCommand("show-text", "", "0");
+            _mpv.TryCommand("script-binding", "stats/display-stats-toggle");
+        }
+        else
+        {
+            // Mode 0: Close all OSD
+            StopStatsHudTimer();
+            _mpv.TryCommand("show-text", "", "0");
+            _mpv.TryCommand("script-binding", "stats/display-stats-toggle");
+        }
+    }
+
+    private void StartStatsHudTimer()
+    {
+        StopStatsHudTimer();
+        _statsTimer = new System.Threading.Timer(_ => UpdateStatsHud(), null, 1000, 1000);
+    }
+
+    private void StopStatsHudTimer()
+    {
+        _statsTimer?.Dispose();
+        _statsTimer = null;
+    }
+
+    public void UpdateStatsHud()
+    {
+        if (_state is PlaybackState.Idle or PlaybackState.Ended || _statsStep != 1) return;
+
+        var srcFps = GetSourceFps();
+        var outFps = GetDisplayFps();
+        var actualFilterFps = _mpv.GetPropertyDouble("estimated-vf-fps")
+                              ?? _mpv.GetPropertyDouble("video-params/fps")
+                              ?? srcFps;
+        var w = _mpv.GetPropertyInt64("video-params/w") ?? 0;
+        var h = _mpv.GetPropertyInt64("video-params/h") ?? 0;
+        var hwdec = _mpv.GetPropertyString("hwdec-current") ?? "no";
+        var dropped = _mpv.GetPropertyInt64("drop-frame-count") ?? 0;
+        var codec = _mpv.GetPropertyString("video-codec") ?? "unknown";
+
+        var interpMode = "已关闭";
+        var vfFps = actualFilterFps;
+
+        if (StatsInterpolationInfoProvider is not null)
+        {
+            var (desc, computedFps) = StatsInterpolationInfoProvider();
+            interpMode = desc;
+            // Prefer the real graph fps; theoretical 2× hid silent pass-through at 30fps.
+            vfFps = actualFilterFps > 0 ? actualFilterFps : computedFps;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("━━━━━━━━ 🎬 视频实时性能信息 (OSD) ━━━━━━━━");
+        sb.AppendLine($"• 原始源帧率 (Source FPS):  {srcFps:F3} fps");
+        sb.AppendLine($"• 滤镜输出帧率 (Filter FPS):  {vfFps:F3} fps");
+        sb.AppendLine($"• 渲染刷新率 (Display FPS): {outFps:F3} fps");
+        sb.AppendLine($"• 运动插帧状态:             {interpMode}");
+        sb.AppendLine($"• 视频分辨率 (Resolution):  {w} × {h} ({codec.ToUpperInvariant()})");
+        sb.AppendLine($"• 硬件解码 (Decoder):       {(hwdec == "no" ? "纯软件解码 (CPU)" : $"{hwdec.ToUpperInvariant()} (GPU加速)")}");
+        sb.AppendLine($"• 丢帧统计 (Dropped):       {dropped} 帧");
+        sb.AppendLine("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+        sb.AppendLine("※ 再次按 Shift+I 查看 mpv 全屏诊断页，再按关闭");
+
+        _mpv.SetPropertyInt64("osd-level", 1);
+        _mpv.TryCommand("show-text", sb.ToString(), "2500");
+    }
+
     public MpvInstance Instance => _mpv;
 
     public void Dispose()
     {
+        StopStatsHudTimer();
         _mpv.Unobserve(_obsTimePos);
         _mpv.Unobserve(_obsDuration);
         _mpv.Unobserve(_obsPause);

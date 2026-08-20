@@ -54,16 +54,16 @@ public sealed partial class SettingsView : Page
             }
 
             InterpCombo.IsEnabled = _vm.InterpolationEngineAvailable;
-            InterpHint.Text = $"{_vm.InterpolationEngineName} 始终可用";
-            RifeHint.Text = _vm.RifeAvailable
-                ? $"{_vm.RifeEngineName} 已检测到，当前版本仍使用 mpv 运动插帧。"
-                : "RIFE（VapourSynth）为预留接口，设置 QPLAYER_RIFE_DIR 后可在后续版本启用。";
+            InterpHint.Text = "可与 RTX 超分同时开。TensorRT 首次会编译引擎，界面可能停几秒；之后会复用已有 .engine。";
+            RifeStatusText.Text = _vm.RifeStatusSummary;
 
             DecodeCombo.SelectedIndex = _vm.DecodeModeIndex;
             CompatibilitySwitch.IsOn = _vm.CompatibilityMode;
             UpscaleSwitch.IsOn = _vm.UpscaleEnabled;
             HdrSwitch.IsOn = _vm.HdrEnabled;
             InterpCombo.SelectedIndex = _vm.InterpolationLevel;
+            RifeModelCombo.SelectedIndex = _vm.RifeModelIndex;
+            RifeTargetCombo.SelectedIndex = _vm.RifeTargetModeIndex;
             SelectComboByTag(SkipBackwardCombo, _vm.SkipBackwardSeconds.ToString());
             SelectComboByTag(SkipForwardCombo, _vm.SkipForwardSeconds.ToString());
             AutoPlayNextSwitch.IsOn = _vm.AutoPlayNext;
@@ -73,7 +73,9 @@ public sealed partial class SettingsView : Page
             SubtitleTranslationSwitch.IsOn = _vm.EnableSubtitleTranslation;
             SelectComboByTag(SubtitleTranslationModelCombo, _vm.SubtitleTranslationModel);
             _vm.RefreshTranslationStatus();
+            _vm.RefreshRifeStatus();
             SubtitleTranslationHint.Text = _vm.SubtitleTranslationStatus;
+            RifeStatusText.Text = _vm.RifeStatusSummary;
             _vm.PropertyChanged -= OnSettingsVmPropertyChanged;
             _vm.PropertyChanged += OnSettingsVmPropertyChanged;
             RefreshSkinSelection(_vm.ThemeSkin);
@@ -324,7 +326,89 @@ public sealed partial class SettingsView : Page
             SubtitleTranslationSwitch.IsOn = _vm.EnableSubtitleTranslation;
             _isLoading = false;
         }
+        if (e.PropertyName == nameof(SettingsViewModel.RifeStatusSummary) && RifeStatusText is not null)
+            RifeStatusText.Text = _vm.RifeStatusSummary;
+        if (e.PropertyName == nameof(SettingsViewModel.IsRifeConfiguring) && RifeConfigProgress is not null && ConfigureRifeBtn is not null)
+        {
+            RifeConfigProgress.Visibility = _vm.IsRifeConfiguring ? Visibility.Visible : Visibility.Collapsed;
+            ConfigureRifeBtn.IsEnabled = !_vm.IsRifeConfiguring;
+        }
+        if (e.PropertyName == nameof(SettingsViewModel.RifeConfigProgress) && RifeConfigProgress is not null)
+            RifeConfigProgress.Value = _vm.RifeConfigProgress;
     }
+
+    private void OnRifeModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || _vm is null) return;
+        _vm.RifeModelIndex = RifeModelCombo.SelectedIndex;
+        _vm.Save();
+    }
+
+    private void OnRifeTargetChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading || _vm is null) return;
+        _vm.RifeTargetModeIndex = RifeTargetCombo.SelectedIndex;
+        _vm.Save();
+    }
+
+    private async void OnConfigureRifeClick(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null) return;
+        if (ConfigureRifeBtn is not null) ConfigureRifeBtn.IsEnabled = false;
+        if (RifeConfigProgress is not null)
+        {
+            RifeConfigProgress.Visibility = Visibility.Visible;
+            RifeConfigProgress.IsIndeterminate = true;
+        }
+
+        await _vm.ConfigureRifeRuntimeAsync();
+
+        if (RifeConfigProgress is not null) RifeConfigProgress.Visibility = Visibility.Collapsed;
+        if (ConfigureRifeBtn is not null) ConfigureRifeBtn.IsEnabled = true;
+        if (RifeStatusText is not null) RifeStatusText.Text = _vm.RifeStatusSummary;
+
+        _vm.OpenRifeFolder();
+
+        var xamlRoot = Content.XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot;
+        if (xamlRoot is not null)
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "NVIDIA AI 增强环境已初始化",
+                Content = new TextBlock
+                {
+                    Text = "已为您在本地创建标准运行环境目录，并已自动打开该文件夹！\n\n您可点击「下载插件与模型」按钮下载插件包并解压到该目录中，即可开启满血 TensorRT AI 插帧。",
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 13
+                },
+                PrimaryButtonText = "打开下载页面",
+                CloseButtonText = "我知道了",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = xamlRoot
+            };
+            ThemeManager.ApplyToDialog(dialog);
+            var res = await dialog.ShowAsync();
+            if (res == ContentDialogResult.Primary)
+            {
+                OnDownloadRifeClick(sender, e);
+            }
+        }
+    }
+
+    private void OnDownloadRifeClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "https://github.com/AmusementClub/vs-mlrt/releases",
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    private void OnOpenRifeFolderClick(object sender, RoutedEventArgs e) => _vm?.OpenRifeFolder();
 
     private void OnSubtitleTranslationToggled(object sender, RoutedEventArgs e)
     {

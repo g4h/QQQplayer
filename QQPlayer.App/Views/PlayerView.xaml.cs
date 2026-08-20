@@ -561,6 +561,9 @@ public sealed partial class PlayerView : Page
                 case VirtualKey.M:
                     _vm.IsMuted = !_vm.IsMuted;
                     break;
+                case VirtualKey.I:
+                    App.Services.Resolve<PlaybackManager>().ToggleStats();
+                    break;
                 case VirtualKey.N:
                     _vm.PlayNextCommand.Execute(null);
                     break;

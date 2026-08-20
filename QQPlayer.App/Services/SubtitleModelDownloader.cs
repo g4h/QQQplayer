@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace QQPlayer.App.Services;
 
-/// <summary>Downloads a GGUF from Hugging Face (with hf-mirror fallback) into the local models folder.</summary>
+/// <summary>Downloads translation models from Hugging Face / hf-mirror / ModelScope into the local models folder.</summary>
 public static class SubtitleModelDownloader
 {
     private static readonly HttpClient Http = CreateClient();
@@ -26,45 +26,66 @@ public static class SubtitleModelDownloader
     {
         var folder = SubtitleLlmCatalog.ExpectedFolder(option.Id);
         Directory.CreateDirectory(folder);
-        var dest = Path.Combine(folder, option.RemoteFile);
-        if (await IsVerifiedAsync(dest, option, progress, ct).ConfigureAwait(false))
-            return dest;
-
         EnsureDiskSpace(folder, option);
 
-        var partial = dest + ".partial";
-        var urls = SubtitleLlmCatalog.GetDownloadUrls(option);
-        Exception? last = null;
-        foreach (var url in urls)
+        var files = option.Files;
+        for (var i = 0; i < files.Count; i++)
         {
-            ct.ThrowIfCancellationRequested();
-            try
+            var file = files[i];
+            var dest = Path.Combine(folder, file.LocalName);
+            var label = files.Count > 1
+                ? $"{option.DisplayName} ({i + 1}/{files.Count})"
+                : option.DisplayName;
+            if (await IsVerifiedAsync(dest, file, option.IsGguf, label, progress, ct).ConfigureAwait(false))
+                continue;
+
+            var partial = dest + ".partial";
+            var urls = SubtitleLlmCatalog.GetDownloadUrls(option, file.RemotePath);
+            Exception? last = null;
+            var ok = false;
+            foreach (var url in urls)
             {
-                progress?.Invoke($"正在连接 {option.DisplayName}…");
-                await DownloadOneAsync(url, dest, partial, option, progress, ct).ConfigureAwait(false);
-                if (!IsLikelyValidGguf(dest))
-                    throw new InvalidDataException("下载的文件不是有效的 GGUF");
-                progress?.Invoke($"正在校验 {option.DisplayName}…");
-                if (!await VerifySha256Async(dest, option.Sha256, ct).ConfigureAwait(false))
+                ct.ThrowIfCancellationRequested();
+                try
                 {
-                    TryDelete(dest);
-                    TryDelete(dest + ".ok");
-                    throw new InvalidDataException("模型校验失败，文件可能不完整或被篡改");
+                    progress?.Invoke($"正在连接 {label}…");
+                    await DownloadOneAsync(url, dest, partial, file.ExpectedBytes, label, progress, ct).ConfigureAwait(false);
+                    if (option.IsGguf && !IsLikelyValidGguf(dest))
+                        throw new InvalidDataException("下载的文件不是有效的 GGUF");
+                    progress?.Invoke($"正在校验 {label}…");
+                    if (!await VerifySha256Async(dest, file.Sha256, ct).ConfigureAwait(false))
+                    {
+                        TryDelete(dest);
+                        TryDelete(dest + ".ok");
+                        throw new InvalidDataException("模型校验失败，文件可能不完整或被篡改");
+                    }
+                    if (file.ExpectedBytes > 0 && new FileInfo(dest).Length != file.ExpectedBytes)
+                    {
+                        TryDelete(dest);
+                        throw new InvalidDataException("模型大小与预期不符");
+                    }
+                    WriteOkMarker(dest, file.Sha256);
+                    ok = true;
+                    break;
                 }
-                WriteOkMarker(dest, option.Sha256);
-                return dest;
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    last = ex;
+                }
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                last = ex;
-            }
+
+            if (!ok)
+                throw last ?? new IOException("模型下载失败");
         }
 
-        throw last ?? new IOException("模型下载失败");
+        progress?.Invoke($"{option.DisplayName} 下载完成");
+        return option.IsGguf
+            ? Path.Combine(folder, option.RemoteFile)
+            : folder;
     }
 
     public static void EnsureDiskSpace(string folder, SubtitleLlmOption option)
@@ -96,7 +117,8 @@ public static class SubtitleModelDownloader
         string url,
         string dest,
         string partial,
-        SubtitleLlmOption option,
+        long expectedBytes,
+        string label,
         Action<string>? progress,
         CancellationToken ct)
     {
@@ -125,7 +147,7 @@ public static class SubtitleModelDownloader
             using var retryResp = await Http.SendAsync(retry, HttpCompletionOption.ResponseHeadersRead, retryCts.Token)
                 .ConfigureAwait(false);
             retryResp.EnsureSuccessStatusCode();
-            await WriteStreamAsync(retryResp, dest, partial, 0, option, progress, ct).ConfigureAwait(false);
+            await WriteStreamAsync(retryResp, dest, partial, 0, expectedBytes, label, progress, ct).ConfigureAwait(false);
             return;
         }
 
@@ -135,7 +157,7 @@ public static class SubtitleModelDownloader
         if (!isPartial)
             existing = 0;
 
-        await WriteStreamAsync(response, dest, partial, existing, option, progress, ct).ConfigureAwait(false);
+        await WriteStreamAsync(response, dest, partial, existing, expectedBytes, label, progress, ct).ConfigureAwait(false);
     }
 
     private static async Task WriteStreamAsync(
@@ -143,12 +165,13 @@ public static class SubtitleModelDownloader
         string dest,
         string partial,
         long existing,
-        SubtitleLlmOption option,
+        long expectedBytes,
+        string label,
         Action<string>? progress,
         CancellationToken ct)
     {
         var contentLength = response.Content.Headers.ContentLength;
-        var total = contentLength is { } len ? existing + len : (long)option.ApproxMb * 1024 * 1024;
+        var total = contentLength is { } len ? existing + len : Math.Max(expectedBytes, 1);
 
         var mode = existing > 0 ? FileMode.Append : FileMode.Create;
         long downloaded;
@@ -169,14 +192,17 @@ public static class SubtitleModelDownloader
                 if ((DateTime.UtcNow - lastReport).TotalMilliseconds >= 400)
                 {
                     lastReport = DateTime.UtcNow;
-                    progress?.Invoke(FormatProgress(option.DisplayName, downloaded, total));
+                    progress?.Invoke(FormatProgress(label, downloaded, total));
                 }
             }
 
             await output.FlushAsync(ct).ConfigureAwait(false);
         }
 
-        if (downloaded < 50 * 1024 * 1024)
+        var minAccept = expectedBytes > 0 && expectedBytes < 50L * 1024 * 1024
+            ? Math.Max(256, expectedBytes / 2)
+            : 50L * 1024 * 1024;
+        if (downloaded < minAccept)
         {
             TryDelete(partial);
             throw new IOException("下载文件过小，可能被中断或源不可用");
@@ -185,7 +211,6 @@ public static class SubtitleModelDownloader
         if (File.Exists(dest))
             File.Delete(dest);
         File.Move(partial, dest);
-        progress?.Invoke($"{option.DisplayName} 下载完成");
     }
 
     public static string FormatSizeMb(int mb) =>
@@ -204,26 +229,37 @@ public static class SubtitleModelDownloader
         return $"{bytes / (1024.0 * 1024):0} MB";
     }
 
-    private static async Task<bool> IsVerifiedAsync(string dest, SubtitleLlmOption option, Action<string>? progress, CancellationToken ct)
+    private static async Task<bool> IsVerifiedAsync(
+        string dest,
+        SubtitleModelFile file,
+        bool requireGguf,
+        string label,
+        Action<string>? progress,
+        CancellationToken ct)
     {
-        if (!IsLikelyValidGguf(dest)) return false;
+        if (!File.Exists(dest)) return false;
+        if (requireGguf && !IsLikelyValidGguf(dest)) return false;
+
+        long length;
+        try { length = new FileInfo(dest).Length; }
+        catch { return false; }
+
+        if (file.ExpectedBytes > 0 && length != file.ExpectedBytes)
+            return false;
+
         var marker = dest + ".ok";
         try
         {
             if (File.Exists(marker) &&
-                string.Equals(File.ReadAllText(marker).Trim(), option.Sha256, StringComparison.OrdinalIgnoreCase) &&
-                new FileInfo(dest).Length == option.ExpectedBytes)
+                string.Equals(File.ReadAllText(marker).Trim(), file.Sha256, StringComparison.OrdinalIgnoreCase))
                 return true;
         }
         catch { }
 
-        if (new FileInfo(dest).Length != option.ExpectedBytes)
+        progress?.Invoke($"正在校验 {label}…");
+        if (!await VerifySha256Async(dest, file.Sha256, ct).ConfigureAwait(false))
             return false;
-
-        progress?.Invoke($"正在校验 {option.DisplayName}…");
-        if (!await VerifySha256Async(dest, option.Sha256, ct).ConfigureAwait(false))
-            return false;
-        WriteOkMarker(dest, option.Sha256);
+        WriteOkMarker(dest, file.Sha256);
         return true;
     }
 

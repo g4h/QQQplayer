@@ -151,8 +151,28 @@ public sealed partial class PlayerControlBar : UserControl
         if (InterpOffItem is not null && Interp60Item is not null && InterpHighItem is not null)
         {
             InterpOffItem.Text = _vm.InterpolationLevel == 0 ? "✓ 关闭" : "关闭";
-            Interp60Item.Text = _vm.InterpolationLevel == 1 ? "✓ 标准 (60fps)" : "标准 (60fps)";
-            InterpHighItem.Text = _vm.InterpolationLevel == 2 ? "✓ 流畅 (高刷新)" : "流畅 (高刷新)";
+            Interp60Item.Text = _vm.InterpolationLevel == 1 ? "✓ 基础平滑 (Oversample 消除抖动)" : "基础平滑 (Oversample 消除抖动)";
+            InterpHighItem.Text = _vm.InterpolationLevel == 2 ? "✓ 高刷平滑 (Mitchell 动态插值)" : "高刷平滑 (Mitchell 动态插值)";
+            if (InterpNvofItem is not null)
+            {
+                InterpNvofItem.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+                InterpNvofItem.Text = _vm.InterpolationLevel == 3 ? "✓ ⚡ NVIDIA NVOF 硬件光流 (2× 极速)" : "⚡ NVIDIA NVOF 硬件光流 (2× 极速)";
+            }
+            if (EnhanceRifeSubMenu is not null)
+            {
+                EnhanceRifeSubMenu.Visibility = _vm.HasNvidiaGpu ? Visibility.Visible : Visibility.Collapsed;
+                var isRifeActive = _vm.InterpolationLevel == 4;
+                var currentMode = _vm.RifeTargetMode;
+
+                if (InterpRife2xItem is not null)
+                    InterpRife2xItem.Text = (isRifeActive && currentMode == "2x") ? "✓ 2× 原帧倍频 (24→48, 30→60)" : "2× 原帧倍频 (24→48, 30→60)";
+                if (InterpRife60Item is not null)
+                    InterpRife60Item.Text = (isRifeActive && (currentMode == "60" || string.IsNullOrEmpty(currentMode))) ? "✓ 60 FPS (标准流畅)" : "60 FPS (标准流畅)";
+                if (InterpRife120Item is not null)
+                    InterpRife120Item.Text = (isRifeActive && currentMode == "120") ? "✓ 120 FPS (高刷显示器)" : "120 FPS (高刷显示器)";
+                if (InterpRife144Item is not null)
+                    InterpRife144Item.Text = (isRifeActive && currentMode == "144") ? "✓ 144 FPS (电竞高刷)" : "144 FPS (电竞高刷)";
+            }
         }
         if (DecodeAutoItem is not null && DecodeNvdecItem is not null && DecodeD3d11Item is not null && DecodeSoftwareItem is not null)
         {
@@ -366,6 +386,13 @@ public sealed partial class PlayerControlBar : UserControl
     {
         if (_vm is null || sender is not MenuFlyoutItem { Tag: string tag }) return;
         _vm.InterpolationLevel = int.Parse(tag);
+        SyncEnhanceControls();
+    }
+
+    private void OnEnhanceRifeModeClick(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null || sender is not MenuFlyoutItem { Tag: string mode }) return;
+        _vm.SetRifeTargetMode(mode);
         SyncEnhanceControls();
     }
 
