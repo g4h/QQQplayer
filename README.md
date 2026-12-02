@@ -5,6 +5,18 @@
 
 ---
 
+## 界面预览
+
+**媒体库概览、多库 / Jellyfin 融合与海报墙「接着看」（暖杏奶咖皮肤）**
+
+![QQQplayer 媒体库概览](docs/screenshots/home.jpg)
+
+**播放界面、悬浮控制条与本地 AI 实时双语字幕翻译**
+
+![QQQplayer 实时双语 AI 字幕翻译](docs/screenshots/player-ai-subtitle.jpg)
+
+---
+
 ## 核心特色功能
 
 ### 1. 原生 WinUI 3 高颜值界面与多套主题皮肤
