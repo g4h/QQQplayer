@@ -60,7 +60,7 @@
 
 ## 下载与运行（推荐普通用户）
 
-1. 前往本仓库的 **GitHub Releases** 页面，下载最新的自包含压缩包（如 `QQQplayer-v3.0.0-win-x64.zip`）。
+1. 前往本仓库的 **GitHub Releases** 页面，下载最新的自包含压缩包（如 `QQQplayer-v3.1.0-win-x64.zip`）。
 2. 解压到任意可写目录（如 `D:\Apps\QQQplayer\`），双击运行 `QQPlayer.App.exe` 即可（支持直接播放本地文件或加入媒体库）。
 
 ### 系统要求与可选运行库
