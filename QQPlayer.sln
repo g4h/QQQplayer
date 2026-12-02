@@ -1,0 +1,46 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QQPlayer.Core", "QQPlayer.Core\QQPlayer.Core.csproj", "{10C2A866-DE7B-414F-A8F5-A65645AEA2EC}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QQPlayer.Data", "QQPlayer.Data\QQPlayer.Data.csproj", "{6783EC7F-58F6-4CBB-A219-BB1E0B9FAFBA}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QQPlayer.Playback", "QQPlayer.Playback\QQPlayer.Playback.csproj", "{C6184408-CB41-4CD0-BC8F-6E8F6A27BD19}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QQPlayer.App", "QQPlayer.App\QQPlayer.App.csproj", "{1DC8248D-99C6-4EEA-AD3B-6213F937094E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QQPlayer.Verify", "QQPlayer.Verify\QQPlayer.Verify.csproj", "{44B4E345-C3DA-4277-A888-2A79C04D38D5}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{10C2A866-DE7B-414F-A8F5-A65645AEA2EC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{10C2A866-DE7B-414F-A8F5-A65645AEA2EC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{10C2A866-DE7B-414F-A8F5-A65645AEA2EC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{10C2A866-DE7B-414F-A8F5-A65645AEA2EC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6783EC7F-58F6-4CBB-A219-BB1E0B9FAFBA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6783EC7F-58F6-4CBB-A219-BB1E0B9FAFBA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6783EC7F-58F6-4CBB-A219-BB1E0B9FAFBA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6783EC7F-58F6-4CBB-A219-BB1E0B9FAFBA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C6184408-CB41-4CD0-BC8F-6E8F6A27BD19}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{C6184408-CB41-4CD0-BC8F-6E8F6A27BD19}.Debug|Any CPU.Build.0 = Debug|x64
+		{C6184408-CB41-4CD0-BC8F-6E8F6A27BD19}.Release|Any CPU.ActiveCfg = Release|x64
+		{C6184408-CB41-4CD0-BC8F-6E8F6A27BD19}.Release|Any CPU.Build.0 = Release|x64
+		{1DC8248D-99C6-4EEA-AD3B-6213F937094E}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{1DC8248D-99C6-4EEA-AD3B-6213F937094E}.Debug|Any CPU.Build.0 = Debug|x64
+		{1DC8248D-99C6-4EEA-AD3B-6213F937094E}.Release|Any CPU.ActiveCfg = Release|x64
+		{1DC8248D-99C6-4EEA-AD3B-6213F937094E}.Release|Any CPU.Build.0 = Release|x64
+		{44B4E345-C3DA-4277-A888-2A79C04D38D5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{44B4E345-C3DA-4277-A888-2A79C04D38D5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{44B4E345-C3DA-4277-A888-2A79C04D38D5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{44B4E345-C3DA-4277-A888-2A79C04D38D5}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

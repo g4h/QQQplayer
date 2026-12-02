@@ -1,0 +1,37 @@
+# Build output
+bin/
+obj/
+artifacts/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+
+# Runtime data
+*.db
+*.db-wal
+*.db-shm
+
+# Native libraries (libmpv static build, downloaded at setup)
+**/native/
+**/libmpv-2.dll
+
+# Scratch / downloaded artifacts
+tools/
+
+# Logs
+*.log
+
+# Scratch diagnostic outputs
+*.err
+*.out
+
+# Personal screenshots, keys & local secrets
+Screenshot_*.png
+*.pfx
+*.snk
+.env
+.env.*
+appsettings.*.local.json

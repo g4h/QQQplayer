@@ -1,0 +1,342 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="QQPlayer.App.Views.HomeView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:QQPlayer.App.Controls"
+    xmlns:vm="using:QQPlayer.App.ViewModels"
+    NavigationCacheMode="Required"
+    Loaded="OnLoaded">
+
+    <Grid Padding="36,28" RowSpacing="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Header: Title, Stats Badge & Actions -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: Page Title & Summary Badge -->
+            <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                <TextBlock Text="媒体库概览" FontSize="26" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+
+                <Border
+                    Background="{StaticResource AccentSubtleBrush}"
+                    BorderBrush="{StaticResource AccentSubtleBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10,4"
+                    VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE8B7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="12" Foreground="{StaticResource AccentBrush}" />
+                        <TextBlock Text="{Binding StatsSummary}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Loading Ring -->
+                <ProgressRing
+                    IsActive="{Binding IsLoading}"
+                    Width="16" Height="16"
+                    Visibility="{Binding LoadingVisibility}"
+                    VerticalAlignment="Center" />
+            </StackPanel>
+
+            <!-- Right: Quick Actions -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Button Click="OnOpenFileClick" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="12,6" ToolTipService.ToolTip="选择本地视频播放">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE8E5;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock Text="打开文件" FontSize="12" FontWeight="Medium" />
+                    </StackPanel>
+                </Button>
+
+                <Button Click="OnCreateLibraryClick" Background="{StaticResource AccentBrush}" Foreground="White" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="12,6" ToolTipService.ToolTip="新建专属媒体分类">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE710;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" Foreground="White" />
+                        <TextBlock Text="新建媒体库" FontSize="12" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+
+                <Button Click="OnRefreshClick" CornerRadius="{StaticResource DefaultCornerRadius}" Padding="10,6" ToolTipService.ToolTip="刷新媒体库与播放进度">
+                    <FontIcon Glyph="&#xE72C;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Main Scrollable Dashboard Content -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="32" Padding="0,4,16,24">
+
+                <!-- ================= 1. Top Section: 媒体库列表 ================= -->
+                <StackPanel Spacing="14">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8B7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16" Foreground="{StaticResource AccentBrush}" />
+                            <TextBlock Text="媒体库列表" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Library Cards Container -->
+                    <ItemsControl ItemsSource="{Binding Libraries}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VariableSizedWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="6" ItemWidth="260" ItemHeight="105" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:LibraryCardViewModel">
+                                <Border
+                                    Margin="0,0,16,16"
+                                    Background="{StaticResource CardBackgroundBrush}"
+                                    BorderBrush="{StaticResource CardBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="16,14"
+                                    PointerEntered="OnCardPointerEntered"
+                                    PointerExited="OnCardPointerExited"
+                                    Tapped="OnLibraryCardTapped"
+                                    Tag="{x:Bind}">
+                                    <Border.ContextFlyout>
+                                        <MenuFlyout>
+                                            <MenuFlyoutItem Text="不在首页显示" Click="OnHideLibraryClick">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xED1A;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                            <MenuFlyoutItem Text="进入媒体库" Click="OnEnterLibraryClick">
+                                                <MenuFlyoutItem.Icon>
+                                                    <FontIcon Glyph="&#xE8B7;" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                                                </MenuFlyoutItem.Icon>
+                                            </MenuFlyoutItem>
+                                        </MenuFlyout>
+                                    </Border.ContextFlyout>
+                                    <Grid ColumnSpacing="14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- Icon Round Badge -->
+                                        <Border
+                                            Width="46" Height="46"
+                                            Background="{x:Bind BadgeBackground}"
+                                            BorderBrush="{x:Bind BadgeBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="23"
+                                            VerticalAlignment="Center"
+                                            HorizontalAlignment="Center">
+                                            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Viewbox Width="22" Height="22" Visibility="{x:Bind JellyfinIconVisibility}">
+                                                    <Path
+                                                        Data="M12 .002C8.826.002-1.398 18.537.16 21.666c1.56 3.129 22.14 3.094 23.682 0C25.384 18.573 15.177 0 12 0zm7.76 18.949c-1.008 2.028-14.493 2.05-15.514 0C3.224 16.9 9.92 4.755 12.003 4.755c2.081 0 8.77 12.166 7.759 14.196zM12 9.198c-1.054 0-4.446 6.15-3.93 7.189.518 1.04 7.348 1.027 7.86 0 .511-1.027-2.874-7.19-3.93-7.19z"
+                                                        Fill="#FF00A4DC"
+                                                        Stretch="Uniform" />
+                                                </Viewbox>
+                                                <FontIcon
+                                                    Visibility="{x:Bind FontIconVisibility}"
+                                                    Glyph="{x:Bind IconGlyph}"
+                                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                                    FontSize="20"
+                                                    Foreground="{StaticResource AccentBrush}"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Text Details -->
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                            <TextBlock
+                                                Text="{x:Bind Name}"
+                                                FontSize="15"
+                                                FontWeight="Bold"
+                                                Foreground="{StaticResource TextPrimaryBrush}"
+                                                TextTrimming="CharacterEllipsis"
+                                                MaxLines="1" />
+                                            <TextBlock
+                                                Text="{x:Bind SubText}"
+                                                FontSize="12"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                TextTrimming="CharacterEllipsis"
+                                                MaxLines="1" />
+                                            <TextBlock
+                                                Text="{x:Bind DurationSummaryText}"
+                                                FontSize="11"
+                                                Foreground="{StaticResource AccentBrush}"
+                                                TextTrimming="CharacterEllipsis"
+                                                MaxLines="1" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- ================= 1.5 Section: 我的收藏夹 ================= -->
+                <StackPanel Spacing="14" Visibility="{Binding FavoritesSectionVisibility}">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE735;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16" Foreground="#FFF59E0B" />
+                            <TextBlock Text="我的收藏夹" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                        <ItemsControl ItemsSource="{Binding FavoriteFolders}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="14" Padding="0,4,0,8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:FavoriteFolderCardViewModel">
+                                    <Button
+                                        Tapped="OnFavoriteFolderTapped"
+                                        Tag="{x:Bind}"
+                                        MinWidth="200"
+                                        MaxWidth="280"
+                                        Height="78"
+                                        Padding="14,10"
+                                        Background="{StaticResource CardBackgroundBrush}"
+                                        BorderBrush="{StaticResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource CardCornerRadius}"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="44" Height="44" Background="#26F59E0B" BorderBrush="#33F59E0B" BorderThickness="1" CornerRadius="10" VerticalAlignment="Center">
+                                                <FontIcon Glyph="&#xE735;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="20" Foreground="#FFFBBF24" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                                                <TextBlock Text="{x:Bind Name}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimaryBrush}" />
+                                                <TextBlock Text="{x:Bind SubText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
+
+                <!-- ================= 2. Bottom Section: 各媒体库继续播放 ================= -->
+                <StackPanel Spacing="24">
+                    <ItemsControl ItemsSource="{Binding ContinueWatchingGroups}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:LibraryContinueWatchingGroupViewModel">
+                                <StackPanel Spacing="12" Margin="0,0,0,16">
+                                    <!-- Group Header -->
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Border Background="{x:Bind BadgeBackground}" CornerRadius="8" Padding="6,4">
+                                            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Viewbox Width="15" Height="15" Visibility="{x:Bind JellyfinIconVisibility}">
+                                                    <Path
+                                                        Data="M12 .002C8.826.002-1.398 18.537.16 21.666c1.56 3.129 22.14 3.094 23.682 0C25.384 18.573 15.177 0 12 0zm7.76 18.949c-1.008 2.028-14.493 2.05-15.514 0C3.224 16.9 9.92 4.755 12.003 4.755c2.081 0 8.77 12.166 7.759 14.196zM12 9.198c-1.054 0-4.446 6.15-3.93 7.189.518 1.04 7.348 1.027 7.86 0 .511-1.027-2.874-7.19-3.93-7.19z"
+                                                        Fill="#FF00A4DC"
+                                                        Stretch="Uniform" />
+                                                </Viewbox>
+                                                <FontIcon
+                                                    Visibility="{x:Bind FontIconVisibility}"
+                                                    Glyph="{x:Bind IconGlyph}"
+                                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                                    FontSize="13"
+                                                    Foreground="{StaticResource AccentBrush}" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Text="{x:Bind LibraryName}" FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="· 接着看" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+
+                                        <!-- "进入媒体库 ❯" directly after "接着看" -->
+                                        <Button
+                                            Content="进入媒体库 ❯"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Foreground="{StaticResource AccentBrush}"
+                                            FontSize="12"
+                                            FontWeight="SemiBold"
+                                            Padding="6,2"
+                                            Margin="4,0,0,0"
+                                            VerticalAlignment="Center"
+                                            Tapped="OnViewGroupLibraryTapped"
+                                            Tag="{x:Bind}" />
+                                    </StackPanel>
+
+                                    <!-- 1-Row Horizontal Scroll of Continue Watching Cards for Local Libraries -->
+                                    <ScrollViewer Visibility="{x:Bind SingleRowVisibility}" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                                        <ItemsControl ItemsSource="{x:Bind Items}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal" Spacing="14" Padding="0,4,0,8" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                                                    <controls:PosterCard Item="{x:Bind}" Width="214" Height="158" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+
+                                    <!-- 2-Rows Horizontal Wrap Grid for Jellyfin Continue Watching -->
+                                    <ScrollViewer Visibility="{x:Bind TwoRowsVisibility}" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                                        <ItemsControl ItemsSource="{x:Bind Items}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <VariableSizedWrapGrid Orientation="Vertical" MaximumRowsOrColumns="2" ItemWidth="228" ItemHeight="168" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:LibraryItemViewModel">
+                                                    <controls:PosterCard Item="{x:Bind}" Width="214" Height="158" Margin="0,0,14,10" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- ================= 3. Empty State If No Continue Watching Anywhere ================= -->
+                <Border
+                    Background="#0DFFFFFF"
+                    BorderBrush="{StaticResource CardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    Padding="32,28"
+                    HorizontalAlignment="Stretch"
+                    Visibility="{Binding EmptyStateVisibility}">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                        <Border Background="{StaticResource AccentSubtleBrush}" Width="56" Height="56" CornerRadius="28" HorizontalAlignment="Center">
+                            <FontIcon Glyph="&#xE768;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="24" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="暂无未看完的视频" FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="点击上方媒体库浏览并播放视频，系统将自动记录并在此展示您的播放进度" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= 4. Footer Version ================= -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="6" Margin="0,8,0,0">
+                    <TextBlock Text="QQQplayer" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}" FontWeight="SemiBold" />
+                    <TextBlock Text="·" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}" />
+                    <TextBlock Text="{Binding AppVersionText}" FontSize="11" Foreground="{StaticResource TextTertiaryBrush}" />
+                </StackPanel>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

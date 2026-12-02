@@ -1,0 +1,81 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <RootNamespace>QQPlayer.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <!-- Unpackaged deployment: runs straight from the output folder, no MSIX/cert needed. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- WinUI/WASDK ships every language pack; keep Chinese + English only. -->
+    <SatelliteResourceLanguages>en;en-US;en-GB;zh-Hans;zh-Hant;zh-CN;zh-TW</SatelliteResourceLanguages>
+    <!-- Faster cold start for self-contained releases: precompile managed assemblies. -->
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Assets\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="LLamaSharp" Version="0.27.0" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.27.0" GeneratePathProperty="true" />
+    <PackageReference Include="Whisper.net" Version="1.8.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.8.1" GeneratePathProperty="true" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.24.4" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.4.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.8249" />
+    <!-- PRI generation/MSIX tasks for SDK-style builds without Visual Studio (imported after WindowsAppSDK). -->
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.260610101" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="8.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\QQPlayer.Core\QQPlayer.Core.csproj" />
+    <ProjectReference Include="..\QQPlayer.Playback\QQPlayer.Playback.csproj" />
+  </ItemGroup>
+  <!-- LLamaSharp.Backend.Cpu.props already copies win-x64/{avx,avx2,avx512,noavx} into runtimes/win-x64/native/; remove stale root copies so runtime SIMD selection works. -->
+  <Target Name="CleanStaleRootLlamaNatives" AfterTargets="CopyFilesToOutputDirectory;Publish">
+    <ItemGroup>
+      <_StaleRootLlama Include="$(OutputPath)llama.dll;$(OutputPath)ggml.dll;$(OutputPath)ggml-base.dll;$(OutputPath)ggml-cpu.dll;$(OutputPath)mtmd.dll" />
+      <_StaleRootLlama Include="$(PublishDir)llama.dll;$(PublishDir)ggml.dll;$(PublishDir)ggml-base.dll;$(PublishDir)ggml-cpu.dll;$(PublishDir)mtmd.dll" Condition="'$(PublishDir)' != '' AND Exists('$(PublishDir)')" />
+    </ItemGroup>
+    <Delete Files="@(_StaleRootLlama)" />
+  </Target>
+  <!-- Whisper.net.Runtime puts natives in runtimes/win-x64/; copy next to the exe so DllImport can find them. -->
+  <Target Name="CopyWhisperNatives" AfterTargets="CopyFilesToOutputDirectory;Publish">
+    <PropertyGroup>
+      <_WhisperNatives>$(PkgWhisper_net_Runtime)\build\win-x64</_WhisperNatives>
+    </PropertyGroup>
+    <ItemGroup>
+      <_WhisperDlls Include="$(_WhisperNatives)\*.dll" Condition="Exists('$(_WhisperNatives)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WhisperDlls)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="'@(_WhisperDlls)' != ''" />
+    <Copy SourceFiles="@(_WhisperDlls)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="'@(_WhisperDlls)' != '' AND '$(PublishDir)' != '' AND Exists('$(PublishDir)')" />
+    <Warning Text="Whisper natives not found at $(_WhisperNatives)" Condition="'@(_WhisperDlls)' == ''" />
+  </Target>
+  <!-- SatelliteResourceLanguages does not always stop WinUI .mui copy; delete the rest after copy. -->
+  <Target Name="KeepOnlyChineseAndEnglishLocales" AfterTargets="CopyFilesToOutputDirectory;Publish">
+    <ItemGroup>
+      <_LocaleMui Include="$(OutputPath)*\*.mui" />
+      <_LocaleMui Include="$(OutputPath)publish\*\*.mui" />
+      <_LocaleMui Include="$(PublishDir)*\*.mui" Condition="'$(PublishDir)' != ''" />
+      <_KeepMui Include="$(OutputPath)zh-CN\*.mui;$(OutputPath)zh-TW\*.mui;$(OutputPath)en-us\*.mui;$(OutputPath)en-GB\*.mui;$(OutputPath)en-US\*.mui" />
+      <_KeepMui Include="$(OutputPath)publish\zh-CN\*.mui;$(OutputPath)publish\zh-TW\*.mui;$(OutputPath)publish\en-us\*.mui;$(OutputPath)publish\en-GB\*.mui;$(OutputPath)publish\en-US\*.mui" />
+      <_KeepMui Include="$(PublishDir)zh-CN\*.mui;$(PublishDir)zh-TW\*.mui;$(PublishDir)en-us\*.mui;$(PublishDir)en-GB\*.mui;$(PublishDir)en-US\*.mui" Condition="'$(PublishDir)' != ''" />
+      <_RemoveMui Include="@(_LocaleMui)" Exclude="@(_KeepMui)" />
+    </ItemGroup>
+    <Delete Files="@(_RemoveMui)" />
+    <RemoveDir Directories="@(_RemoveMui->'%(RootDir)%(Directory)')" />
+  </Target>
+</Project>
