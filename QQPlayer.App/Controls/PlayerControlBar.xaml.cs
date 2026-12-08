@@ -71,6 +71,7 @@ public sealed partial class PlayerControlBar : UserControl
             case nameof(PlayerViewModel.IsUpscaleEnabled):
             case nameof(PlayerViewModel.IsHdrEnabled):
             case nameof(PlayerViewModel.InterpolationLevel):
+            case nameof(PlayerViewModel.RifeTargetMode):
             case nameof(PlayerViewModel.DecodeModeIndex):
                 SyncEnhanceControls();
                 break;

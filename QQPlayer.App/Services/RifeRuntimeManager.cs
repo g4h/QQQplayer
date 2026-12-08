@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using QQPlayer.Core.Services;
 using QQPlayer.Playback;
@@ -66,7 +67,7 @@ public sealed class RifeRuntimeManager
         foreach (var url in spec.DownloadUrls)
         {
             ct.ThrowIfCancellationRequested();
-            if (await DownloadFileWithProgressAsync(url, destPath, spec.ApproxMb, reporter, ct))
+            if (await DownloadFileWithProgressAsync(url, destPath, spec.ApproxMb, spec.Sha256, reporter, ct))
             {
                 if (AiInterpolationModelCatalog.IsValidOnnxFile(destPath))
                 {
@@ -85,29 +86,40 @@ public sealed class RifeRuntimeManager
         string url,
         string destPath,
         int approxMb,
+        string? expectedSha256,
         IProgress<(double Progress, string Status)>? reporter,
         CancellationToken ct)
     {
         var tempPath = destPath + ".downloading";
+        var moved = false;
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(45));
+            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            headerCts.CancelAfter(TimeSpan.FromSeconds(25));
 
-            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
             if (!response.IsSuccessStatusCode) return false;
 
+            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (mediaType is not null &&
+                (mediaType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) ||
+                 mediaType.StartsWith("text/plain", StringComparison.OrdinalIgnoreCase)))
+                return false;
+
             var totalBytes = response.Content.Headers.ContentLength ?? (approxMb * 1024L * 1024L);
-            await using (var stream = await response.Content.ReadAsStreamAsync(cts.Token))
+            await using (var stream = await response.Content.ReadAsStreamAsync(ct))
             await using (var file = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
             {
                 var buffer = new byte[81920];
                 long totalRead = 0;
                 int read;
-                while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, cts.Token)) > 0)
+                using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                stallCts.CancelAfter(TimeSpan.FromSeconds(60));
+                while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, stallCts.Token)) > 0)
                 {
-                    await file.WriteAsync(buffer.AsMemory(0, read), cts.Token);
+                    await file.WriteAsync(buffer.AsMemory(0, read), ct);
                     totalRead += read;
+                    stallCts.CancelAfter(TimeSpan.FromSeconds(60));
                     if (totalBytes > 0)
                     {
                         var pct = Math.Clamp(0.08 + (double)totalRead / totalBytes * 0.88, 0.08, 0.96);
@@ -116,20 +128,33 @@ public sealed class RifeRuntimeManager
                 }
             }
 
-            if (new FileInfo(tempPath).Length < 1_000_000)
-            {
-                try { File.Delete(tempPath); } catch { }
+            if (!AiInterpolationModelCatalog.IsValidOnnxFile(tempPath))
                 return false;
+
+            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            {
+                await using var fs = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 262144, useAsync: true);
+                var hash = await SHA256.HashDataAsync(fs, ct);
+                var hex = Convert.ToHexString(hash);
+                if (!hex.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return false;
             }
 
             File.Move(tempPath, destPath, overwrite: true);
+            moved = true;
             return true;
         }
         catch (Exception ex)
         {
             _logger?.LogWarning(ex, "Model download failed from {Url}", url);
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             return false;
+        }
+        finally
+        {
+            if (!moved)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
     }
 }

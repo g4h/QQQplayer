@@ -285,43 +285,50 @@ public sealed partial class LibraryView : Page
 
     private async void OnAddFolderClick(object sender, RoutedEventArgs e)
     {
-        var picker = new FolderPicker
-        {
-            SuggestedStartLocation = PickerLocationId.VideosLibrary,
-            CommitButtonText = "加入媒体库"
-        };
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, MainWindow.Instance!.Hwnd);
-
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is null) return;
-        if (string.IsNullOrWhiteSpace(folder.Path))
-        {
-            await ShowMessageDialogAsync("无法添加", "无法读取该文件夹路径。请选择本地磁盘上的普通文件夹。");
-            return;
-        }
-
-        var libraryId = _vm.CurrentLibraryId != 0
-            ? _vm.CurrentLibraryId
-            : MainWindow.Instance?.CurrentLibraryId ?? 0;
-
         try
         {
-            var result = await _vm.AddFolderAsync(libraryId, folder.Path, recursive: true);
-            if (result.CanAbsorbDescendants)
+            var picker = new FolderPicker
             {
-                if (!await ConfirmAbsorbAsync(result.Error)) return;
-                result = await _vm.AddFolderAsync(libraryId, folder.Path, recursive: true, absorbOverlappingDescendants: true);
+                SuggestedStartLocation = PickerLocationId.VideosLibrary,
+                CommitButtonText = "加入媒体库"
+            };
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, MainWindow.Instance!.Hwnd);
+
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+            if (string.IsNullOrWhiteSpace(folder.Path))
+            {
+                await ShowMessageDialogAsync("无法添加", "无法读取该文件夹路径。请选择本地磁盘上的普通文件夹。");
+                return;
             }
-            if (result.Error is not null)
-                await ShowMessageDialogAsync("无法添加文件夹", result.Error);
+
+            var libraryId = _vm.CurrentLibraryId != 0
+                ? _vm.CurrentLibraryId
+                : MainWindow.Instance?.CurrentLibraryId ?? 0;
+
+            try
+            {
+                var result = await _vm.AddFolderAsync(libraryId, folder.Path, recursive: true);
+                if (result.CanAbsorbDescendants)
+                {
+                    if (!await ConfirmAbsorbAsync(result.Error)) return;
+                    result = await _vm.AddFolderAsync(libraryId, folder.Path, recursive: true, absorbOverlappingDescendants: true);
+                }
+                if (result.Error is not null)
+                    await ShowMessageDialogAsync("无法添加文件夹", result.Error);
+            }
+            catch (Exception ex)
+            {
+                await ShowMessageDialogAsync("无法添加文件夹", ex.Message);
+            }
+
+            await _vm.LoadCurrentDirectoryAsync();
         }
         catch (Exception ex)
         {
-            await ShowMessageDialogAsync("无法添加文件夹", ex.Message);
+            App.Logger?.LogWarning(ex, "OnAddFolderClick failed");
         }
-
-        await _vm.LoadCurrentDirectoryAsync();
     }
 
     private async Task<bool> ConfirmAbsorbAsync(string? message)
@@ -354,7 +361,11 @@ public sealed partial class LibraryView : Page
 
     private void OnOpenFileClick(object sender, RoutedEventArgs e) => _vm.RequestOpenFile();
 
-    private async void OnRescanClick(object sender, RoutedEventArgs e) => await _vm.RescanAsync();
+    private async void OnRescanClick(object sender, RoutedEventArgs e)
+    {
+        try { await _vm.RescanAsync(); }
+        catch (Exception ex) { App.Logger?.LogWarning(ex, "OnRescanClick failed"); }
+    }
 
     private void OnViewToggleClick(object sender, RoutedEventArgs e)
     {
@@ -364,14 +375,28 @@ public sealed partial class LibraryView : Page
 
     private async void OnDirectoryButtonClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string path } && !string.IsNullOrEmpty(path))
-            await _vm.NavigateToAsync(path);
+        try
+        {
+            if (sender is Button { Tag: string path } && !string.IsNullOrEmpty(path))
+                await _vm.NavigateToAsync(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnDirectoryButtonClick failed");
+        }
     }
 
     private async void OnDirectoryItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is DirectoryEntry dir && !string.IsNullOrEmpty(dir.FullPath))
-            await _vm.NavigateToAsync(dir.FullPath);
+        try
+        {
+            if (e.ClickedItem is DirectoryEntry dir && !string.IsNullOrEmpty(dir.FullPath))
+                await _vm.NavigateToAsync(dir.FullPath);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnDirectoryItemClick failed");
+        }
     }
 
     private void OnFolderMenuOpening(object sender, object e)
@@ -480,131 +505,180 @@ public sealed partial class LibraryView : Page
 
     private async void OnToggleFavoriteFolderClick(object sender, RoutedEventArgs e)
     {
-        var path = FolderPathFrom(sender);
-        if (path is null) return;
-        var name = _vm.SubDirectories.FirstOrDefault(d => d.FullPath == path)?.Name ?? string.Empty;
-        await _vm.ToggleFavoriteDirectoryAsync(path, name);
+        try
+        {
+            var path = FolderPathFrom(sender);
+            if (path is null) return;
+            var name = _vm.SubDirectories.FirstOrDefault(d => d.FullPath == path)?.Name ?? string.Empty;
+            await _vm.ToggleFavoriteDirectoryAsync(path, name);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnToggleFavoriteFolderClick failed");
+        }
     }
 
     private async void OnRefreshFolderClick(object sender, RoutedEventArgs e)
     {
-        var path = FolderPathFrom(sender);
-        if (string.IsNullOrEmpty(path)) return;
-        await _vm.RefreshDirectoryAsync(path);
+        try
+        {
+            var path = FolderPathFrom(sender);
+            if (string.IsNullOrEmpty(path)) return;
+            await _vm.RefreshDirectoryAsync(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnRefreshFolderClick failed");
+        }
     }
 
     private async void OnHideFolderClick(object sender, RoutedEventArgs e)
     {
-        var path = FolderPathFrom(sender);
-        if (path is null) return;
-        await _vm.HideDirectoryAsync(path);
+        try
+        {
+            var path = FolderPathFrom(sender);
+            if (path is null) return;
+            await _vm.HideDirectoryAsync(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnHideFolderClick failed");
+        }
     }
 
     private async void OnUnhideFolderClick(object sender, RoutedEventArgs e)
     {
-        var path = FolderPathFrom(sender);
-        if (path is null) return;
-        await _vm.UnhideDirectoryAsync(path);
+        try
+        {
+            var path = FolderPathFrom(sender);
+            if (path is null) return;
+            await _vm.UnhideDirectoryAsync(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnUnhideFolderClick failed");
+        }
     }
 
     private async void OnMoveFolderClick(object sender, RoutedEventArgs e)
     {
-        var path = FolderPathFrom(sender);
-        if (path is null) return;
-
-        var targets = await _vm.GetOtherLibrariesAsync();
-        var xamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot;
-        if (targets.Count == 0)
+        try
         {
-            var empty = new ContentDialog
+            var path = FolderPathFrom(sender);
+            if (path is null) return;
+
+            var targets = await _vm.GetOtherLibrariesAsync();
+            var xamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot;
+            if (targets.Count == 0)
+            {
+                var empty = new ContentDialog
+                {
+                    Title = "迁移到其他媒体库",
+                    Content = "请先新建另一个媒体库，再迁移此文件夹。",
+                    CloseButtonText = "确定",
+                    XamlRoot = xamlRoot
+                };
+                ThemeManager.ApplyToDialog(empty);
+                await empty.ShowAsync();
+                return;
+            }
+
+            var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+            var combo = ThemeManager.CreateDialogComboBox();
+            var itemForeground = ThemeManager.GetBrush("TextPrimaryBrush", ThemeManager.CurrentSkin.TextPrimary);
+            foreach (var (id, libName) in targets)
+                combo.Items.Add(new ComboBoxItem { Content = libName, Tag = id, Foreground = itemForeground });
+            combo.SelectedIndex = 0;
+
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(ThemeManager.CreateDialogText($"将根目录「{name}」迁移到："));
+            body.Children.Add(combo);
+            body.Children.Add(ThemeManager.CreateDialogText(
+                "文件仍留在原位置。缩略图、播放进度和续播记录会一起转到目标媒体库。",
+                secondary: true));
+
+            var dialog = new ContentDialog
             {
                 Title = "迁移到其他媒体库",
-                Content = "请先新建另一个媒体库，再迁移此文件夹。",
+                Content = body,
+                PrimaryButtonText = "迁移",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = xamlRoot
+            };
+            ThemeManager.ApplyToDialog(dialog);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (combo.SelectedItem is not ComboBoxItem { Tag: int targetId }) return;
+
+            var error = await _vm.MoveRootFolderToLibraryAsync(path, targetId);
+            if (error is null) return;
+
+            var fail = new ContentDialog
+            {
+                Title = "无法迁移",
+                Content = error,
                 CloseButtonText = "确定",
                 XamlRoot = xamlRoot
             };
-            ThemeManager.ApplyToDialog(empty);
-            await empty.ShowAsync();
-            return;
+            ThemeManager.ApplyToDialog(fail);
+            await fail.ShowAsync();
         }
-
-        var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
-        var combo = ThemeManager.CreateDialogComboBox();
-        var itemForeground = ThemeManager.GetBrush("TextPrimaryBrush", ThemeManager.CurrentSkin.TextPrimary);
-        foreach (var (id, libName) in targets)
-            combo.Items.Add(new ComboBoxItem { Content = libName, Tag = id, Foreground = itemForeground });
-        combo.SelectedIndex = 0;
-
-        var body = new StackPanel { Spacing = 10 };
-        body.Children.Add(ThemeManager.CreateDialogText($"将根目录「{name}」迁移到："));
-        body.Children.Add(combo);
-        body.Children.Add(ThemeManager.CreateDialogText(
-            "文件仍留在原位置。缩略图、播放进度和续播记录会一起转到目标媒体库。",
-            secondary: true));
-
-        var dialog = new ContentDialog
+        catch (Exception ex)
         {
-            Title = "迁移到其他媒体库",
-            Content = body,
-            PrimaryButtonText = "迁移",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = xamlRoot
-        };
-        ThemeManager.ApplyToDialog(dialog);
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        if (combo.SelectedItem is not ComboBoxItem { Tag: int targetId }) return;
-
-        var error = await _vm.MoveRootFolderToLibraryAsync(path, targetId);
-        if (error is null) return;
-
-        var fail = new ContentDialog
-        {
-            Title = "无法迁移",
-            Content = error,
-            CloseButtonText = "确定",
-            XamlRoot = xamlRoot
-        };
-        ThemeManager.ApplyToDialog(fail);
-        await fail.ShowAsync();
+            App.Logger?.LogWarning(ex, "OnMoveFolderClick failed");
+        }
     }
 
     private async void OnDeleteFolderClick(object sender, RoutedEventArgs e)
     {
-        var path = FolderPathFrom(sender);
-        if (path is null) return;
-        var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
-        var dialog = new ContentDialog
+        try
         {
-            Title = "从媒体库移除",
-            Content = $"确定要从媒体库移除「{name}」吗？\n\n磁盘上的本地文件将完整保留。",
-            PrimaryButtonText = "移除",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
-        };
-        ThemeManager.ApplyToDialog(dialog);
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await _vm.DeleteDirectoryAsync(path);
+            var path = FolderPathFrom(sender);
+            if (path is null) return;
+            var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+            var dialog = new ContentDialog
+            {
+                Title = "从媒体库移除",
+                Content = $"确定要从媒体库移除「{name}」吗？\n\n磁盘上的本地文件将完整保留。",
+                PrimaryButtonText = "移除",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
+            };
+            ThemeManager.ApplyToDialog(dialog);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await _vm.DeleteDirectoryAsync(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnDeleteFolderClick failed");
+        }
     }
 
     private async void OnDeleteDiskFolderClick(object sender, RoutedEventArgs e)
     {
-        var path = FolderPathFrom(sender);
-        if (path is null) return;
-        var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
-        var dialog = new ContentDialog
+        try
         {
-            Title = "删除硬盘文件夹",
-            Content = $"确定要永久删除文件夹「{name}」及其包含的所有本地文件吗？\n\n路径：{path}\n\n此操作将直接删除硬盘上的文件且无法撤销！",
-            PrimaryButtonText = "永久删除",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
-        };
-        ThemeManager.ApplyToDialog(dialog);
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await _vm.DeleteDiskDirectoryAsync(path);
+            var path = FolderPathFrom(sender);
+            if (path is null) return;
+            var name = System.IO.Path.GetFileName(path.TrimEnd('\\', '/'));
+            var dialog = new ContentDialog
+            {
+                Title = "删除硬盘文件夹",
+                Content = $"确定要永久删除文件夹「{name}」及其包含的所有本地文件吗？\n\n路径：{path}\n\n此操作将直接删除硬盘上的文件且无法撤销！",
+                PrimaryButtonText = "永久删除",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
+            };
+            ThemeManager.ApplyToDialog(dialog);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await _vm.DeleteDiskDirectoryAsync(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnDeleteDiskFolderClick failed");
+        }
     }
 
     private static string? FolderPathFrom(object sender)
@@ -642,8 +716,15 @@ public sealed partial class LibraryView : Page
 
     private async void OnFlatListToggleWatchedClick(object sender, RoutedEventArgs e)
     {
-        var item = FlatListItemFrom(sender);
-        if (item is not null) await _vm.ToggleItemWatchedAsync(item);
+        try
+        {
+            var item = FlatListItemFrom(sender);
+            if (item is not null) await _vm.ToggleItemWatchedAsync(item);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnFlatListToggleWatchedClick failed");
+        }
     }
 
     private void OnFlatListOpenInExplorerClick(object sender, RoutedEventArgs e)
@@ -673,29 +754,47 @@ public sealed partial class LibraryView : Page
 
     private async void OnFlatListDeleteDiskFileClick(object sender, RoutedEventArgs e)
     {
-        var item = FlatListItemFrom(sender);
-        if (item is null || item.IsJellyfin || string.IsNullOrEmpty(item.Path)) return;
-        var dialog = new ContentDialog
+        try
         {
-            Title = "删除硬盘文件",
-            Content = $"确定要永久删除本地文件「{item.FileName}」吗？\n\n路径：{item.Path}\n\n此操作将直接删除硬盘上的文件且无法撤销！",
-            PrimaryButtonText = "永久删除",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
-        };
-        ThemeManager.ApplyToDialog(dialog);
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await _vm.DeleteDiskFileAsync(item);
+            var item = FlatListItemFrom(sender);
+            if (item is null || item.IsJellyfin || string.IsNullOrEmpty(item.Path)) return;
+            var dialog = new ContentDialog
+            {
+                Title = "删除硬盘文件",
+                Content = $"确定要永久删除本地文件「{item.FileName}」吗？\n\n路径：{item.Path}\n\n此操作将直接删除硬盘上的文件且无法撤销！",
+                PrimaryButtonText = "永久删除",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot ?? MainWindow.Instance?.Content?.XamlRoot
+            };
+            ThemeManager.ApplyToDialog(dialog);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await _vm.DeleteDiskFileAsync(item);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnFlatListDeleteDiskFileClick failed");
+        }
     }
 
     private async void OnBreadcrumbClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string path })
-            await _vm.NavigateToAsync(path);
+        try
+        {
+            if (sender is Button { Tag: string path })
+                await _vm.NavigateToAsync(path);
+        }
+        catch (Exception ex)
+        {
+            App.Logger?.LogWarning(ex, "OnBreadcrumbClick failed");
+        }
     }
 
-    private async void OnNavigateUpClick(object sender, RoutedEventArgs e) => await _vm.NavigateUpAsync();
+    private async void OnNavigateUpClick(object sender, RoutedEventArgs e)
+    {
+        try { await _vm.NavigateUpAsync(); }
+        catch (Exception ex) { App.Logger?.LogWarning(ex, "OnNavigateUpClick failed"); }
+    }
 
     private ListViewBase? _lastFocusedList;
     private int _lastFocusedIndex = 0;

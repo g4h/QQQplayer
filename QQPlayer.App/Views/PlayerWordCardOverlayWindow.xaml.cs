@@ -100,15 +100,17 @@ public sealed partial class PlayerWordCardOverlayWindow : Window
         var (after, flags) = OverlayZOrder.Place(already, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         SetWindowPos(_hwnd, after, screenX, screenY, cardPixelW, cardPixelH, flags);
 
-        _lookupCts?.Cancel();
-        _lookupCts = new CancellationTokenSource();
-        var ct = _lookupCts.Token;
+        var cts = new CancellationTokenSource();
+        var prevCts = System.Threading.Interlocked.Exchange(ref _lookupCts, cts);
+        try { prevCts?.Cancel(); } catch (ObjectDisposedException) { }
+        var ct = cts.Token;
 
         _ = Task.Run(async () =>
         {
             try
             {
                 var def = await _dictionary!.LookupAsync(word, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested) return;
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (ct.IsCancellationRequested || !string.Equals(_currentWord, word, StringComparison.OrdinalIgnoreCase))
@@ -138,15 +140,25 @@ public sealed partial class PlayerWordCardOverlayWindow : Window
                     }
                 });
             }
+            catch (OperationCanceledException)
+            {
+            }
             catch
             {
+                if (ct.IsCancellationRequested) return;
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (ct.IsCancellationRequested || !string.Equals(_currentWord, word, StringComparison.OrdinalIgnoreCase))
+                        return;
                     FlyoutLoadingBar.Visibility = Visibility.Collapsed;
                     FlyoutTranslationText.Text = "释义获取失败";
                 });
             }
-        }, ct);
+            finally
+            {
+                cts.Dispose();
+            }
+        }, CancellationToken.None);
     }
 
     public void NotifyWordPointerEntered()
@@ -167,7 +179,8 @@ public sealed partial class PlayerWordCardOverlayWindow : Window
         _isHoveringWord = false;
         _isHoveringCard = false;
         _leaveTimer.Stop();
-        _lookupCts?.Cancel();
+        var prevCts = System.Threading.Interlocked.Exchange(ref _lookupCts, null);
+        try { prevCts?.Cancel(); } catch (ObjectDisposedException) { }
         if (_hwnd != IntPtr.Zero && _isVisible)
         {
             _isVisible = false;

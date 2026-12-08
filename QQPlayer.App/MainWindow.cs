@@ -157,8 +157,31 @@ public sealed partial class MainWindow : Window
         _mainProc = MainWndProc;
         _mainBaseProc = GetWindowLongPtr(Hwnd, GWL_WNDPROC);
         _ = SetWindowLongPtr(Hwnd, GWL_WNDPROC, Marshal.GetFunctionPointerForDelegate(_mainProc));
+        Closed += OnMainWindowClosed;
 
         RootGrid.PreviewKeyDown += OnRootPreviewKeyDown;
+    }
+
+    private void OnMainWindowClosed(object sender, WindowEventArgs args)
+    {
+        try
+        {
+            if (_mainBaseProc != IntPtr.Zero)
+            {
+                _ = SetWindowLongPtr(Hwnd, GWL_WNDPROC, _mainBaseProc);
+                _mainBaseProc = IntPtr.Zero;
+            }
+            _mainProc = null;
+        }
+        catch { }
+
+        try { ThemeManager.SkinChanged -= OnSkinChanged; } catch { }
+        try
+        {
+            if (App.Services is not null)
+                App.Services.Resolve<MediaLibraryService>().LibraryChanged -= OnLibraryChanged;
+        }
+        catch { }
     }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
@@ -213,12 +236,19 @@ public sealed partial class MainWindow : Window
                     {
                         _ = DispatcherQueue.TryEnqueue(async () =>
                         {
-                            var flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
-                            if (flashEngine.IsActive)
-                                await flashEngine.StopAsync();
-                            await App.Services.Resolve<PlaybackManager>().StopAsync();
-                            if (_fullscreen) ToggleFullscreen();
-                            NavigateToLibrary();
+                            try
+                            {
+                                var flashEngine = App.Services.Resolve<FlashPlaybackEngine>();
+                                if (flashEngine.IsActive)
+                                    await flashEngine.StopAsync();
+                                await App.Services.Resolve<PlaybackManager>().StopAsync();
+                                if (_fullscreen) ToggleFullscreen();
+                                NavigateToLibrary();
+                            }
+                            catch (Exception ex)
+                            {
+                                App.Logger?.LogWarning(ex, "Fullscreen exit-to-library click failed");
+                            }
                         });
                     }
                     return IntPtr.Zero;
@@ -391,8 +421,15 @@ public sealed partial class MainWindow : Window
                     var lid = fav.LibraryId;
                     unfav.Click += async (_, _) =>
                     {
-                        await library.ToggleFavoriteFolderAsync(lid, p);
-                        await RefreshLibraryMenuAsync();
+                        try
+                        {
+                            await library.ToggleFavoriteFolderAsync(lid, p);
+                            await RefreshLibraryMenuAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            App.Logger?.LogWarning(ex, "Unfavorite folder failed");
+                        }
                     };
                     flyout.Items.Add(unfav);
                     favSubItem.ContextFlyout = flyout;
@@ -422,8 +459,15 @@ public sealed partial class MainWindow : Window
                     };
                     toggleHome.Click += async (_, _) =>
                     {
-                        await library.SetLibraryShowOnHomeAsync(libId, !showOnHome);
-                        await RefreshLibraryMenuAsync();
+                        try
+                        {
+                            await library.SetLibraryShowOnHomeAsync(libId, !showOnHome);
+                            await RefreshLibraryMenuAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            App.Logger?.LogWarning(ex, "Toggle show-on-home failed");
+                        }
                     };
 
                     var rename = new MenuFlyoutItem { Text = "重命名" };

@@ -144,7 +144,7 @@ public sealed class MpvPlayer : IDisposable
         _obsSeeking = _mpv.Observe("seeking", MpvNative.FORMAT_FLAG, c =>
         {
             if (c.Value is not bool seeking) return;
-            if (!seeking)
+            if (!seeking && Interlocked.Exchange(ref _resumeAfterSeek, 0) == 1)
             {
                 try { _mpv.SetPropertyFlag("pause", false); } catch { }
             }
@@ -344,12 +344,19 @@ public sealed class MpvPlayer : IDisposable
             IssueSeek(delta.ToString(System.Globalization.CultureInfo.InvariantCulture), absolute: false);
     }
 
+    private int _resumeAfterSeek;
+
     private void IssueSeek(string target, bool absolute)
     {
+        var wasEnded = _state == PlaybackState.Ended || (_mpv.GetPropertyFlag("eof-reached") ?? false);
+        var wasPaused = _mpv.GetPropertyFlag("pause") ?? (_state == PlaybackState.Paused);
+        var shouldResume = !wasPaused || wasEnded;
+        Interlocked.Exchange(ref _resumeAfterSeek, shouldResume ? 1 : 0);
         var flags = absolute ? "absolute" : "relative";
         _mpv.TryCommandAsync("seek", target, flags);
         SeekIssued?.Invoke();
-        try { _mpv.SetPropertyFlag("pause", false); } catch { }
+        if (shouldResume)
+            try { _mpv.SetPropertyFlag("pause", false); } catch { }
     }
 
     public double? Position => _mpv.GetPropertyDouble("time-pos");

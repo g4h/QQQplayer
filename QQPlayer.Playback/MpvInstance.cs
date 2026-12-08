@@ -16,6 +16,8 @@ public sealed class MpvInstance : IDisposable
     private IntPtr _handle;
     private Thread? _eventThread;
     private volatile bool _running;
+    private int _disposing;
+    private int _activeCalls;
     private ulong _nextObservationId = 1;
     private readonly Dictionary<ulong, (string Name, Action<PropertyChange>)> _observations = new();
     private readonly object _obsLock = new();
@@ -37,15 +39,31 @@ public sealed class MpvInstance : IDisposable
 
     public void SetOption(string name, string value)
     {
-        var err = MpvNative.mpv_set_option_string(_handle, name, value);
-        if (err < 0) throw new InvalidOperationException($"mpv option '{name}'={value}: {MpvNative.ErrorString(err)}");
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
+        {
+            var err = MpvNative.mpv_set_option_string(h, name, value);
+            if (err < 0) throw new InvalidOperationException($"mpv option '{name}'={value}: {MpvNative.ErrorString(err)}");
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public void Initialize()
     {
-        var err = MpvNative.mpv_initialize(_handle);
-        if (err < 0) throw new InvalidOperationException($"mpv_initialize: {MpvNative.ErrorString(err)}");
-        _ = MpvNative.mpv_request_log_messages(_handle, "info");
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
+        {
+            var err = MpvNative.mpv_initialize(h);
+            if (err < 0) throw new InvalidOperationException($"mpv_initialize: {MpvNative.ErrorString(err)}");
+            _ = MpvNative.mpv_request_log_messages(h, "info");
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     /// <summary>Starts the event pump (property observations deliver after this).</summary>
@@ -90,9 +108,17 @@ public sealed class MpvInstance : IDisposable
                         OnVideoReconfig?.Invoke();
                         break;
                     case MpvNative.EVENT_LOG_MESSAGE:
-                        var log = Marshal.PtrToStructure<MpvNative.MpvEventLogMessage>(evt.Data);
-                        _logger?.Log(ToLogLevel(log.LogLevel), "[mpv {Prefix}] {Text}",
-                            Marshal.PtrToStringUTF8(log.Prefix), Marshal.PtrToStringUTF8(log.Text)?.TrimEnd());
+                        if (_logger is not null && evt.Data != IntPtr.Zero)
+                        {
+                            var log = Marshal.PtrToStructure<MpvNative.MpvEventLogMessage>(evt.Data);
+                            var level = ToLogLevel(log.LogLevel);
+                            if (_logger.IsEnabled(level))
+                            {
+                                var prefix = log.Prefix == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUTF8(log.Prefix);
+                                var text = log.Text == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUTF8(log.Text)?.TrimEnd();
+                                _logger.Log(level, "[mpv {Prefix}] {Text}", prefix, text);
+                            }
+                        }
                         break;
                 }
             }
@@ -108,11 +134,12 @@ public sealed class MpvInstance : IDisposable
 
     private static Microsoft.Extensions.Logging.LogLevel ToLogLevel(int mpvLevel) => mpvLevel switch
     {
-        0 => LogLevel.Trace, // fatal
-        1 => LogLevel.Error, // error
-        2 => LogLevel.Warning, // warn
-        3 => LogLevel.Information, // info
-        _ => LogLevel.Debug, // v/debug/trace
+        <= 10 => LogLevel.Critical,    // fatal (10)
+        <= 20 => LogLevel.Error,       // error (20)
+        <= 30 => LogLevel.Warning,     // warn (30)
+        <= 40 => LogLevel.Information, // info (40)
+        <= 50 => LogLevel.Debug,       // v (50)
+        _ => LogLevel.Trace,           // debug (60) / trace (70)
     };
 
     private void HandlePropertyChange(MpvNative.MpvEvent evt)
@@ -152,135 +179,242 @@ public sealed class MpvInstance : IDisposable
     /// <summary>Observes a property; handler fires on the event pump thread.</summary>
     public ulong Observe(string name, int format, Action<PropertyChange> handler)
     {
-        ulong id;
-        lock (_obsLock)
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
         {
-            id = _nextObservationId++;
+            ulong id;
+            lock (_obsLock)
+            {
+                id = _nextObservationId++;
+                _observations[id] = (name, handler);
+            }
+            var err = MpvNative.mpv_observe_property(h, id, name, format);
+            if (err < 0)
+            {
+                lock (_obsLock) _observations.Remove(id);
+                throw new InvalidOperationException($"observe '{name}': {MpvNative.ErrorString(err)}");
+            }
+            return id;
         }
-        var err = MpvNative.mpv_observe_property(_handle, id, name, format);
-        if (err < 0)
-            throw new InvalidOperationException($"observe '{name}': {MpvNative.ErrorString(err)}");
-        lock (_obsLock)
+        finally
         {
-            _observations[id] = (name, handler);
+            UnpinHandle();
         }
-        return id;
     }
 
     public void Unobserve(ulong id)
     {
         if (id == 0) return;
-        var err = MpvNative.mpv_unobserve_property(_handle, id);
-        if (err < 0)
-            throw new InvalidOperationException($"unobserve {id}: {MpvNative.ErrorString(err)}");
-        lock (_obsLock) _observations.Remove(id);
+        if (!TryPinHandle(out var h))
+        {
+            lock (_obsLock) _observations.Remove(id);
+            return;
+        }
+        try
+        {
+            var err = MpvNative.mpv_unobserve_property(h, id);
+            if (err < 0)
+                throw new InvalidOperationException($"unobserve {id}: {MpvNative.ErrorString(err)}");
+            lock (_obsLock) _observations.Remove(id);
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     // ---------- Commands ----------
 
     public void Command(params string[] args)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) throw new ObjectDisposedException(nameof(MpvInstance));
-        var err = MpvNative.Command(h, args);
-        if (err < 0) throw new InvalidOperationException($"mpv command '{string.Join(' ', args)}': {MpvNative.ErrorString(err)}");
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
+        {
+            var err = MpvNative.Command(h, args);
+            if (err < 0) throw new InvalidOperationException($"mpv command '{string.Join(' ', args)}': {MpvNative.ErrorString(err)}");
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public int TryCommand(params string[] args)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) return -3;
-        return MpvNative.Command(h, args);
+        if (!TryPinHandle(out var h)) return -3;
+        try
+        {
+            return MpvNative.Command(h, args);
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public int TryCommandAsync(params string[] args)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) return -3;
-        return MpvNative.CommandAsync(h, args);
+        if (!TryPinHandle(out var h)) return -3;
+        try
+        {
+            return MpvNative.CommandAsync(h, args);
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     // ---------- Properties ----------
 
     /// <summary>
-    /// Returns the native handle, or throws when the instance was disposed. The handle
-    /// is copied to a local because a concurrent dispose would otherwise leave a
-    /// dangling pointer that turns the next P/Invoke into an AccessViolation.
+    /// Pins the native handle against concurrent <see cref="Dispose"/> so a P/Invoke
+    /// never runs against a destroyed libmpv context.
     /// </summary>
-    private IntPtr RequireHandle()
+    private bool TryPinHandle(out IntPtr handle)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) throw new ObjectDisposedException(nameof(MpvInstance));
-        return h;
+        if (Volatile.Read(ref _disposing) != 0)
+        {
+            handle = IntPtr.Zero;
+            return false;
+        }
+        Interlocked.Increment(ref _activeCalls);
+        handle = _handle;
+        if (Volatile.Read(ref _disposing) != 0 || handle == IntPtr.Zero)
+        {
+            Interlocked.Decrement(ref _activeCalls);
+            handle = IntPtr.Zero;
+            return false;
+        }
+        return true;
     }
+
+    private void UnpinHandle() => Interlocked.Decrement(ref _activeCalls);
 
     public void SetPropertyDouble(string name, double value)
     {
-        var err = MpvNative.mpv_set_property(RequireHandle(), name, MpvNative.FORMAT_DOUBLE, ref value);
-        if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
+        {
+            var err = MpvNative.mpv_set_property(h, name, MpvNative.FORMAT_DOUBLE, ref value);
+            if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public void SetPropertyFlag(string name, bool value)
     {
-        var v = value ? 1 : 0;
-        var err = MpvNative.mpv_set_property(RequireHandle(), name, MpvNative.FORMAT_FLAG, ref v);
-        if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
+        {
+            var v = value ? 1 : 0;
+            var err = MpvNative.mpv_set_property(h, name, MpvNative.FORMAT_FLAG, ref v);
+            if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public void SetPropertyInt64(string name, long value)
     {
-        var err = MpvNative.mpv_set_property(RequireHandle(), name, MpvNative.FORMAT_INT64, ref value);
-        if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
+        {
+            var err = MpvNative.mpv_set_property(h, name, MpvNative.FORMAT_INT64, ref value);
+            if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public void SetPropertyString(string name, string value)
     {
-        var err = MpvNative.mpv_set_property_string(RequireHandle(), name, value);
-        if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        if (!TryPinHandle(out var h)) throw new ObjectDisposedException(nameof(MpvInstance));
+        try
+        {
+            var err = MpvNative.mpv_set_property_string(h, name, value);
+            if (err < 0) throw new InvalidOperationException($"set {name}: {MpvNative.ErrorString(err)}");
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public double? GetPropertyDouble(string name)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) return null;
-        var err = MpvNative.mpv_get_property(h, name, MpvNative.FORMAT_DOUBLE, out double value);
-        return err >= 0 ? value : null;
+        if (!TryPinHandle(out var h)) return null;
+        try
+        {
+            var err = MpvNative.mpv_get_property(h, name, MpvNative.FORMAT_DOUBLE, out double value);
+            return err >= 0 ? value : null;
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public long? GetPropertyInt64(string name)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) return null;
-        var err = MpvNative.mpv_get_property(h, name, MpvNative.FORMAT_INT64, out long value);
-        return err >= 0 ? value : null;
+        if (!TryPinHandle(out var h)) return null;
+        try
+        {
+            var err = MpvNative.mpv_get_property(h, name, MpvNative.FORMAT_INT64, out long value);
+            return err >= 0 ? value : null;
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public bool? GetPropertyFlag(string name)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) return null;
-        var err = MpvNative.mpv_get_property(h, name, MpvNative.FORMAT_FLAG, out int value);
-        return err >= 0 ? value != 0 : null;
+        if (!TryPinHandle(out var h)) return null;
+        try
+        {
+            var err = MpvNative.mpv_get_property(h, name, MpvNative.FORMAT_FLAG, out int value);
+            return err >= 0 ? value != 0 : null;
+        }
+        finally
+        {
+            UnpinHandle();
+        }
     }
 
     public string? GetPropertyString(string name)
     {
-        var h = _handle;
-        if (h == IntPtr.Zero) return null;
-        var ptr = MpvNative.mpv_get_property_string(h, name);
-        if (ptr == IntPtr.Zero) return null;
+        if (!TryPinHandle(out var h)) return null;
         try
         {
-            return Marshal.PtrToStringUTF8(ptr);
+            var ptr = MpvNative.mpv_get_property_string(h, name);
+            if (ptr == IntPtr.Zero) return null;
+            try
+            {
+                return Marshal.PtrToStringUTF8(ptr);
+            }
+            finally
+            {
+                MpvNative.mpv_free(ptr);
+            }
         }
         finally
         {
-            MpvNative.mpv_free(ptr);
+            UnpinHandle();
         }
     }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposing, 1) != 0) return;
         var h = _handle;
         if (h == IntPtr.Zero) return;
         _running = false;
@@ -306,12 +440,24 @@ public sealed class MpvInstance : IDisposable
         var thread = _eventThread;
         _eventThread = null;
         if (thread is not null && thread.IsAlive && !thread.Join(TimeSpan.FromMilliseconds(1500)))
-            _logger?.LogWarning("mpv event pump did not stop in time; destroying handle anyway");
+            _logger?.LogWarning("mpv event pump did not stop in time");
 
-        if (Interlocked.CompareExchange(ref _handle, IntPtr.Zero, h) == h)
+        var waitSw = System.Diagnostics.Stopwatch.StartNew();
+        while (Volatile.Read(ref _activeCalls) > 0 && waitSw.ElapsedMilliseconds < 1000)
+            Thread.Sleep(5);
+
+        if ((thread is null || !thread.IsAlive) && Volatile.Read(ref _activeCalls) == 0)
         {
-            try { MpvNative.mpv_terminate_destroy(h); }
-            catch (Exception ex) { _logger?.LogWarning(ex, "mpv_terminate_destroy failed"); }
+            if (Interlocked.CompareExchange(ref _handle, IntPtr.Zero, h) == h)
+            {
+                try { MpvNative.mpv_terminate_destroy(h); }
+                catch (Exception ex) { _logger?.LogWarning(ex, "mpv_terminate_destroy failed"); }
+            }
+        }
+        else
+        {
+            _logger?.LogWarning("mpv still busy (pumpAlive={PumpAlive}, activeCalls={ActiveCalls}); skipping mpv_terminate_destroy to avoid AccessViolation",
+                thread?.IsAlive == true, Volatile.Read(ref _activeCalls));
         }
     }
 }

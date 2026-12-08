@@ -6,7 +6,8 @@ public sealed record AiInterpolationModelSpec(
     string FileName,
     int ApproxMb,
     string Description,
-    string[] DownloadUrls);
+    string[] DownloadUrls,
+    string? Sha256 = null);
 
 /// <summary>
 /// Catalog and local resolver for DirectML-compatible RIFE ONNX models.
@@ -132,7 +133,17 @@ public static class AiInterpolationModelCatalog
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
         try
         {
-            return new FileInfo(path).Length > 1_000_000;
+            if (new FileInfo(path).Length <= 1_000_000) return false;
+            using var fs = File.OpenRead(path);
+            Span<byte> head = stackalloc byte[32];
+            var read = fs.Read(head);
+            if (read < 4) return false;
+            var i = 0;
+            while (i < read && head[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+                i++;
+            if (i < read && head[i] is (byte)'<' or (byte)'{')
+                return false;
+            return true;
         }
         catch
         {

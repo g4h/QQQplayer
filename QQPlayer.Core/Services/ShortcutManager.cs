@@ -507,8 +507,8 @@ public sealed class ShortcutManager
         {
             Action = ShortcutAction.ToggleMaxQuality,
             Category = "画面与显示",
-            DisplayName = "NVIDIA 极致画质 (RTX)",
-            Description = "一键开启或关闭 RTX VSR 与高刷平滑极致画质",
+            DisplayName = "一键最强画质 (RTX)",
+            Description = "一键开启或关闭 RTX VSR 超分与 RIFE AI 插帧",
             DefaultGestures = new[] { new ShortcutGesture("Q") }
         });
 

@@ -85,6 +85,7 @@ public static class Program
         MpvNativeUtf8Tests();
         await MissingThumbnailTerminationTestAsync();
         await MpvMediaProbeConcurrencyTestAsync();
+        await RegressionBatch1And2TestsAsync();
 
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -1852,6 +1853,117 @@ public static class Program
         probe.Dispose();
 
         Check("mpv-probe-concurrent-all-null-no-crash", results.Length == 6 && results.All(r => r is null));
+    }
+
+    private static async Task RegressionBatch1And2TestsAsync()
+    {
+        // 1. SQLite Cache=Private + PRAGMA synchronous=NORMAL + busy_timeout=5000
+        var dbPath = Path.Combine(Path.GetTempPath(), $"qplayer-pragma-{Guid.NewGuid():N}.db");
+        try
+        {
+            var connStr = DbInitializer.BuildConnectionString(dbPath);
+            Check("sqlite-cache-private",
+                connStr.Contains("Cache=Private", StringComparison.OrdinalIgnoreCase) &&
+                !connStr.Contains("Cache=Shared", StringComparison.OrdinalIgnoreCase),
+                connStr);
+
+            DbInitializer.Initialize(connStr);
+            var options = DbInitializer.CreateOptions(connStr);
+            await using var db = new QplayerDbContext(options);
+            await db.Database.OpenConnectionAsync();
+
+            long syncMode = -1;
+            long busyMs = -1;
+            await using (var cmd = db.Database.GetDbConnection().CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA synchronous;";
+                syncMode = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+                cmd.CommandText = "PRAGMA busy_timeout;";
+                busyMs = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+            }
+
+            Check("sqlite-pragma-synchronous-normal", syncMode == 1, $"sync={syncMode}");
+            Check("sqlite-pragma-busy-timeout", busyMs >= 5000, $"busy_timeout={busyMs}");
+        }
+        finally
+        {
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                try { File.Delete(dbPath + suffix); } catch { }
+            }
+        }
+
+        // 2. MpvInstance EVENT_LOG_MESSAGE ABI with VerifyLogger + msg-level=all=info
+        var logOk = false;
+        try
+        {
+            using var logMpv = new QQPlayer.Playback.MpvInstance(new VerifyLogger());
+            logMpv.SetOption("vo", "null");
+            logMpv.SetOption("ao", "null");
+            logMpv.SetOption("msg-level", "all=info");
+            logMpv.Initialize();
+            logMpv.StartEventPump();
+            await Task.Delay(150);
+            _ = logMpv.GetPropertyString("mpv-version");
+            logOk = true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  [mpv-log-message-abi] exception: {ex.Message}");
+        }
+        Check("mpv-log-message-abi-no-crash", logOk);
+
+        // 3. MpvPlayer paused seek must keep pause == true
+        var y4mPath = Path.Combine(Path.GetTempPath(), $"qplayer-pause-seek-{Guid.NewGuid():N}.y4m");
+        try
+        {
+            const int w = 64, h = 64;
+            await using (var fs = new FileStream(y4mPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await fs.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"YUV4MPEG2 W{w} H{h} F24:1 Ip A1:1 C420jpeg\n"));
+                var frameTag = System.Text.Encoding.ASCII.GetBytes("FRAME\n");
+                var yPlane = new byte[w * h];
+                var uvPlane = new byte[(w / 2) * (h / 2)];
+                Array.Fill(uvPlane, (byte)128);
+                for (var f = 0; f < 72; f++) // 3 seconds
+                {
+                    await fs.WriteAsync(frameTag);
+                    await fs.WriteAsync(yPlane);
+                    await fs.WriteAsync(uvPlane);
+                    await fs.WriteAsync(uvPlane);
+                }
+            }
+
+            using var mpv = new QQPlayer.Playback.MpvInstance(new VerifyLogger());
+            mpv.SetOption("vo", "null");
+            mpv.SetOption("ao", "null");
+            mpv.SetOption("loop-file", "inf");
+            using var player = new QQPlayer.Playback.MpvPlayer(mpv, new VerifyLogger());
+            var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.FileReady += () => readyTcs.TrySetResult();
+            player.ApplyBaseOptions();
+            player.Initialize();
+            player.Load(y4mPath);
+
+            await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            player.Pause();
+            var pauseDeadline = Environment.TickCount64 + 1000;
+            while (player.IsPaused != true && Environment.TickCount64 < pauseDeadline)
+                await Task.Delay(20);
+
+            var pausedBeforeSeek = player.IsPaused == true;
+            player.Seek(1.5);
+            await Task.Delay(400);
+
+            var pausedAfterSeek = player.IsPaused == true && mpv.GetPropertyFlag("pause") == true;
+            Check("mpv-paused-seek-stays-paused", pausedBeforeSeek && pausedAfterSeek,
+                $"before={pausedBeforeSeek}, after={pausedAfterSeek}, prop={mpv.GetPropertyFlag("pause")}");
+        }
+        finally
+        {
+            try { File.Delete(y4mPath); } catch { }
+        }
     }
 
     private sealed class CountingThumbnailExtractor : IThumbnailExtractor

@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using QQPlayer.Data.Entities;
 
@@ -9,12 +11,48 @@ public static class DbInitializer
 {
     /// <summary>Schema version for one-time data repairs stored in SQLite <c>user_version</c>.</summary>
     private const long SchemaVersion = 1;
+    private static readonly SqlitePragmaInterceptor PragmaInterceptor = new();
+
+    private sealed class SqlitePragmaInterceptor : DbConnectionInterceptor
+    {
+        public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
+        {
+            ApplyPragmas(connection);
+        }
+
+        public override Task ConnectionOpenedAsync(
+            DbConnection connection,
+            ConnectionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            ApplyPragmas(connection);
+            return Task.CompletedTask;
+        }
+
+        private static void ApplyPragmas(DbConnection connection)
+        {
+            try
+            {
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
+                cmd.ExecuteNonQuery();
+            }
+            catch
+            {
+                // Best-effort pragma setup; never fail opening a connection.
+            }
+        }
+    }
+
+    public static DbContextOptions<QplayerDbContext> CreateOptions(string connectionString) =>
+        new DbContextOptionsBuilder<QplayerDbContext>()
+            .UseSqlite(connectionString)
+            .AddInterceptors(PragmaInterceptor)
+            .Options;
 
     public static void Initialize(string connectionString, ILogger? logger = null)
     {
-        var options = new DbContextOptionsBuilder<QplayerDbContext>()
-            .UseSqlite(connectionString)
-            .Options;
+        var options = CreateOptions(connectionString);
 
         using var db = new QplayerDbContext(options);
         db.Database.Migrate();
@@ -24,6 +62,7 @@ public static class DbInitializer
 
         // Ensure a writable WAL file exists next to the db (SQLite PRAGMA).
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+        db.Database.ExecuteSqlRaw("PRAGMA synchronous=NORMAL;");
         db.Database.ExecuteSqlRaw("PRAGMA busy_timeout=5000;");
 
         // One-time repairs (full-table dedup + scope backfill) are expensive on large
@@ -172,5 +211,5 @@ public static class DbInitializer
     }
 
     public static string BuildConnectionString(string dbPath) =>
-        $"Data Source={dbPath};Cache=Shared;Default Timeout=5";
+        $"Data Source={dbPath};Cache=Private;Default Timeout=5";
 }

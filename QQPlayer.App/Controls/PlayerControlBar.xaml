@@ -176,7 +176,7 @@
                     <Button x:Name="EnhanceButton" Background="Transparent" BorderThickness="0" Padding="8" CornerRadius="{StaticResource DefaultCornerRadius}" AutomationProperties.Name="画面增强" ToolTipService.ToolTip="画面增强 (超分 / 插帧)">
                         <Button.Flyout>
                             <MenuFlyout x:Name="EnhanceFlyout" Placement="Top" MenuFlyoutPresenterStyle="{StaticResource OverlayMenuFlyoutPresenterStyle}" Opening="OnEnhanceFlyoutOpening">
-                                <ToggleMenuFlyoutItem x:Name="EnhanceMaxQualityItem" Style="{StaticResource OverlayToggleMenuFlyoutItemStyle}" Text="一键最强画质 (超分+HDR+高刷平滑)" ToolTipService.ToolTip="快捷键: Q" Click="OnEnhanceMaxQualityClick" />
+                                <ToggleMenuFlyoutItem x:Name="EnhanceMaxQualityItem" Style="{StaticResource OverlayToggleMenuFlyoutItemStyle}" Text="一键最强画质 (超分+RIFE AI插帧)" ToolTipService.ToolTip="快捷键: Q" Click="OnEnhanceMaxQualityClick" />
                                 <MenuFlyoutSeparator x:Name="EnhanceMaxQualitySeparator" />
                                 <ToggleMenuFlyoutItem x:Name="EnhanceUpscaleItem" Style="{StaticResource OverlayToggleMenuFlyoutItemStyle}" Text="RTX 超分辨率 (VSR)" Click="OnEnhanceUpscaleClick" />
                                 <ToggleMenuFlyoutItem x:Name="EnhanceHdrItem" Style="{StaticResource OverlayToggleMenuFlyoutItemStyle}" Text="RTX Video HDR" Click="OnEnhanceHdrClick" />

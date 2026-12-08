@@ -253,13 +253,8 @@ public partial class App : Application
     {
         DbInitializer.Initialize(DbInitializer.BuildConnectionString(dbPath), Logger);
 
-        Func<QplayerDbContext> dbFactory = () =>
-        {
-            var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<QplayerDbContext>()
-                .UseSqlite(DbInitializer.BuildConnectionString(dbPath))
-                .Options;
-            return new QplayerDbContext(options);
-        };
+        var dbOptions = DbInitializer.CreateOptions(DbInitializer.BuildConnectionString(dbPath));
+        Func<QplayerDbContext> dbFactory = () => new QplayerDbContext(dbOptions);
         var history = new PlaybackHistoryService(dbFactory);
         var thumbnails = new ThumbnailService(dbFactory, Path.Combine(appData, "thumbnails"), Logger);
 
@@ -418,11 +413,11 @@ public partial class App : Application
 
     private static void Teardown()
     {
-        try { Services.Resolve<MediaLibraryService>().Dispose(); }
-        catch (Exception ex) { Logger?.LogWarning(ex, "Library dispose failed"); }
-
         try { Services.Resolve<PlaybackManager>().Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Playback dispose failed"); }
+
+        try { Services.Resolve<MediaLibraryService>().Dispose(); }
+        catch (Exception ex) { Logger?.LogWarning(ex, "Library dispose failed"); }
 
         try { Services.Resolve<FlashPlaybackEngine>().Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Flash playback engine dispose failed"); }

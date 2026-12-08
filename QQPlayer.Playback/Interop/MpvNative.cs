@@ -105,11 +105,10 @@ internal static partial class MpvNative
     [StructLayout(LayoutKind.Sequential)]
     public struct MpvEventLogMessage
     {
-        public int LogLevel;
-        public IntPtr Prefix;
-        public IntPtr Level;
-        public IntPtr Text;
-        public IntPtr LogLevelText;
+        public IntPtr Prefix;   // const char*
+        public IntPtr Level;    // const char*
+        public IntPtr Text;     // const char*
+        public int LogLevel;    // mpv_log_level
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -166,7 +166,7 @@ public static class PlayerContextMenuBuilder
             var enhanceSub = CreateSubItem("画质增强", "\uE950");
             if (vm.HasNvidiaGpu)
             {
-                enhanceSub.Items.Add(CreateToggleItem("一键最强画质 (超分+HDR+高刷平滑)  [Q]", vm.IsMaxQualityEnabled, () => vm.ToggleMaxQuality()));
+                enhanceSub.Items.Add(CreateToggleItem("一键最强画质 (超分+RIFE AI插帧)  [Q]", vm.IsMaxQualityEnabled, () => vm.ToggleMaxQuality()));
                 enhanceSub.Items.Add(new MenuFlyoutSeparator());
                 enhanceSub.Items.Add(CreateToggleItem("RTX 超分辨率 (VSR)", vm.IsUpscaleEnabled, () => vm.IsUpscaleEnabled = !vm.IsUpscaleEnabled));
                 enhanceSub.Items.Add(CreateToggleItem("RTX Video HDR", vm.IsHdrEnabled, () => vm.IsHdrEnabled = !vm.IsHdrEnabled));

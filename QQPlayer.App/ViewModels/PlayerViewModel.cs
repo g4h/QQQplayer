@@ -50,10 +50,7 @@ public partial class PlayerViewModel : ObservableObject
         CancelPendingPlay();
         StopPrefetchLoop();
         try { _translateCts?.Cancel(); } catch { }
-        try { _translator.Unload(); } catch { }
         try { _asrCts?.Cancel(); } catch { }
-        try { _asr.Unload(); } catch { }
-        _lookahead.Reset();
     }
 
     public Task EnsureTranslationReadyAsync() => ApplyTranslationEngineAsync();
@@ -101,7 +98,6 @@ public partial class PlayerViewModel : ObservableObject
     private bool isUpscaleEnabled;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsMaxQualityEnabled))]
     private bool isHdrEnabled;
 
     [ObservableProperty]
@@ -142,13 +138,12 @@ public partial class PlayerViewModel : ObservableObject
     public string InterpolationEngineName => "DirectML RIFE / GPU 光流";
 
     /// <summary>
-    /// RTX VSR + RTX HDR + interpolation (Smooth 高刷平滑) are all on.
+    /// RTX VSR + DirectML RIFE AI interpolation are both on.
     /// </summary>
     public bool IsMaxQualityEnabled =>
         HasNvidiaGpu
         && IsUpscaleEnabled
-        && IsHdrEnabled
-        && InterpolationLevel == (int)QQPlayer.Playback.InterpolationLevel.Smooth;
+        && InterpolationLevel == (int)QQPlayer.Playback.InterpolationLevel.AiRife;
 
     [ObservableProperty]
     private int skipBackwardSeconds = 10;
@@ -1108,8 +1103,8 @@ public partial class PlayerViewModel : ObservableObject
     }
 
     /// <summary>
-    /// One-click max quality: RTX VSR + RTX HDR + Smooth interpolation (高刷平滑).
-    /// Disabling turns all three off.
+    /// One-click max quality: RTX VSR + DirectML RIFE AI interpolation.
+    /// Disabling turns both off.
     /// </summary>
     public void SetMaxQualityEnabled(bool enabled)
     {
@@ -1120,13 +1115,12 @@ public partial class PlayerViewModel : ObservableObject
         if (enabled)
         {
             IsUpscaleEnabled = true;
-            IsHdrEnabled = true;
-            InterpolationLevel = (int)QQPlayer.Playback.InterpolationLevel.Smooth;
+            InterpolationLevel = (int)QQPlayer.Playback.InterpolationLevel.AiRife;
+            _manager.Pipeline.RifeEngine.TargetMode = string.IsNullOrEmpty(RifeTargetMode) ? "60" : RifeTargetMode;
         }
         else
         {
             IsUpscaleEnabled = false;
-            IsHdrEnabled = false;
             InterpolationLevel = (int)QQPlayer.Playback.InterpolationLevel.Off;
         }
         _suppressEnhanceApply = false;
@@ -1134,7 +1128,7 @@ public partial class PlayerViewModel : ObservableObject
         PersistPipeline();
 
         var text = enabled
-            ? "⚡ 一键最强画质: 已开启 (超分 + HDR + 高刷平滑)"
+            ? "⚡ 一键最强画质: 已开启 (超分 + RIFE AI 插帧)"
             : "⚡ 一键最强画质: 已关闭";
         _manager.Player.Instance.TryCommand("show-text", text, "2000");
     }
@@ -1457,6 +1451,7 @@ public partial class PlayerViewModel : ObservableObject
     private async Task RunAsrLoopAsync(CancellationToken ct)
     {
         var lastShownStatus = "";
+        string? readyModelId = null;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -1470,14 +1465,30 @@ public partial class PlayerViewModel : ObservableObject
                 if (!EnableSubtitleAsr && !_asrLiveForced)
                     break;
 
+                var modelId = string.IsNullOrWhiteSpace(SubtitleAsrModel)
+                    ? WhisperAsrCatalog.DefaultModelId
+                    : SubtitleAsrModel;
+                if (!string.Equals(readyModelId, modelId, StringComparison.OrdinalIgnoreCase))
+                {
+                    var modelPath = await _asr.EnsureModelReadyAsync(modelId, ct).ConfigureAwait(false);
+                    if (modelPath is null)
+                    {
+                        if (_asr.LastDownloadDeclined)
+                        {
+                            RunOnUi(() => SubtitleAsrStatus = _asr.Status);
+                            break;
+                        }
+                        await Task.Delay(800, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    readyModelId = modelId;
+                }
+
                 var pos = _manager.Player.Position ?? Position;
                 var index = SubtitleAsrService.LiveWindowIndex(pos);
                 IReadOnlyList<string>? headers = media.Path.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                     ? App.Services.Resolve<QQPlayer.Core.Jellyfin.JellyfinClient>().GetPlaybackHttpHeaderFields()
                     : null;
-                var modelId = string.IsNullOrWhiteSpace(SubtitleAsrModel)
-                    ? WhisperAsrCatalog.DefaultModelId
-                    : SubtitleAsrModel;
 
                 for (var i = 0; i <= SubtitleAsrService.LiveLookaheadWindows; i++)
                     _ = _asr.EnsureLiveWindowAsync(media.Path, modelId, index + i, headers, ct);

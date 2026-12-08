@@ -13,6 +13,7 @@ public sealed class SubtitleAsrService : IDisposable
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _extractGate = new(2, 2);
+    private readonly SemaphoreSlim _ensureGate = new(1, 1);
     private readonly object _loadGate = new();
     private readonly object _ctsLock = new();
     private CancellationTokenSource _lifecycleCts = new();
@@ -42,6 +43,7 @@ public sealed class SubtitleAsrService : IDisposable
     }
 
     public string Status { get; private set; } = "未启用";
+    public bool LastDownloadDeclined { get; private set; }
     public event Action? StatusChanged;
     public event Action? CuesChanged;
     public event Action<string>? LiveSrtUpdated;
@@ -464,6 +466,20 @@ public sealed class SubtitleAsrService : IDisposable
         {
             try { _extractGate.Dispose(); } catch { }
         }
+
+        var ensureClean = false;
+        try { ensureClean = _ensureGate.Wait(TimeSpan.FromSeconds(1)); } catch { }
+        if (ensureClean)
+        {
+            try { _ensureGate.Release(); } catch { }
+            try { _ensureGate.Dispose(); } catch { }
+        }
+    }
+
+    public Task<string?> EnsureModelReadyAsync(string modelId, CancellationToken ct = default)
+    {
+        LastDownloadDeclined = false;
+        return EnsureModelAsync(modelId, progress: null, ct);
     }
 
     private async Task<string?> EnsureModelAsync(string modelId, Action<string>? progress, CancellationToken ct)
@@ -473,26 +489,40 @@ public sealed class SubtitleAsrService : IDisposable
         if (path is not null)
             return path;
 
-        SubtitleModelDownloader.EnsureDiskSpace(WhisperAsrCatalog.ExpectedFolder(option.Id), option);
-        if (ConfirmDownloadAsync is not null)
+        await _ensureGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            var accepted = await ConfirmDownloadAsync(option, ct).ConfigureAwait(false);
-            if (accepted is not true)
-            {
-                SetStatus(accepted is null ? "等待界面就绪…" : "已取消下载");
-                progress?.Invoke(Status);
-                return null;
-            }
-        }
+            path = WhisperAsrCatalog.FindInstalled(option.Id);
+            if (path is not null)
+                return path;
 
-        SetStatus($"正在下载 {option.DisplayName}…");
-        progress?.Invoke(Status);
-        path = await SubtitleModelDownloader.DownloadAsync(option, msg =>
+            LastDownloadDeclined = false;
+            SubtitleModelDownloader.EnsureDiskSpace(WhisperAsrCatalog.ExpectedFolder(option.Id), option);
+            if (ConfirmDownloadAsync is not null)
+            {
+                var accepted = await ConfirmDownloadAsync(option, ct).ConfigureAwait(false);
+                if (accepted is not true)
+                {
+                    LastDownloadDeclined = accepted == false;
+                    SetStatus(accepted is null ? "等待界面就绪…" : "已取消下载");
+                    progress?.Invoke(Status);
+                    return null;
+                }
+            }
+
+            SetStatus($"正在下载 {option.DisplayName}…");
+            progress?.Invoke(Status);
+            path = await SubtitleModelDownloader.DownloadAsync(option, msg =>
+            {
+                SetStatus(msg);
+                progress?.Invoke(msg);
+            }, ct).ConfigureAwait(false);
+            return path;
+        }
+        finally
         {
-            SetStatus(msg);
-            progress?.Invoke(msg);
-        }, ct).ConfigureAwait(false);
-        return path;
+            try { _ensureGate.Release(); } catch { }
+        }
     }
 
     private async Task RecognizeToSrtAsync(
