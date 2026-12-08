@@ -49,50 +49,47 @@ public partial class LibraryItemViewModel : ObservableObject
         thumbnailPath = item.ThumbnailPath;
         progressFraction = item.ProgressFraction;
         completed = item.Completed;
+
+        var upper = $"{FileName} {Path}".ToUpperInvariant();
+        QualityTag = ComputeQualityTag(upper);
+        QualityVisibility = string.IsNullOrEmpty(QualityTag)
+            ? Microsoft.UI.Xaml.Visibility.Collapsed
+            : Microsoft.UI.Xaml.Visibility.Visible;
+        HdrTag = ComputeHdrTag(upper);
+        CodecTag = ComputeCodecTag(Ext, upper);
     }
 
     public double CompletedOpacity => Completed ? 1 : 0;
     public double UnwatchedOpacity => Completed ? 0 : 1;
 
-    public string QualityTag
+    public string QualityTag { get; }
+    public Microsoft.UI.Xaml.Visibility QualityVisibility { get; }
+    public string HdrTag { get; }
+    public string CodecTag { get; }
+
+    private static string ComputeQualityTag(string upper)
     {
-        get
-        {
-            var text = (FileName + " " + Path).ToUpperInvariant();
-            if (text.Contains("4K") || text.Contains("2160P") || text.Contains("UHD")) return "4K UHD";
-            if (text.Contains("1080P") || text.Contains("FHD")) return "1080P";
-            if (text.Contains("720P") || text.Contains("HD")) return "720P";
-            return string.Empty;
-        }
+        if (upper.Contains("4K") || upper.Contains("2160P") || upper.Contains("UHD")) return "4K UHD";
+        if (upper.Contains("1080P") || upper.Contains("FHD")) return "1080P";
+        if (upper.Contains("720P") || upper.Contains("HD")) return "720P";
+        return string.Empty;
     }
 
-    public Microsoft.UI.Xaml.Visibility QualityVisibility => string.IsNullOrEmpty(QualityTag)
-        ? Microsoft.UI.Xaml.Visibility.Collapsed
-        : Microsoft.UI.Xaml.Visibility.Visible;
-
-    public string HdrTag
+    private static string ComputeHdrTag(string upper)
     {
-        get
-        {
-            var text = (FileName + " " + Path).ToUpperInvariant();
-            if (text.Contains("DV") || text.Contains("DOVI") || text.Contains("DOLBY VISION")) return "DV";
-            if (text.Contains("HDR10+") || text.Contains("HDR10PLUS")) return "HDR10+";
-            if (text.Contains("HDR") || text.Contains("HDR10")) return "HDR";
-            return string.Empty;
-        }
+        if (upper.Contains("DV") || upper.Contains("DOVI") || upper.Contains("DOLBY VISION")) return "DV";
+        if (upper.Contains("HDR10+") || upper.Contains("HDR10PLUS")) return "HDR10+";
+        if (upper.Contains("HDR") || upper.Contains("HDR10")) return "HDR";
+        return string.Empty;
     }
 
-    public string CodecTag
+    private static string ComputeCodecTag(string ext, string upper)
     {
-        get
-        {
-            if (string.Equals(Ext, ".swf", StringComparison.OrdinalIgnoreCase)) return "Flash";
-            var text = (FileName + " " + Path).ToUpperInvariant();
-            if (text.Contains("AV1")) return "AV1";
-            if (text.Contains("HEVC") || text.Contains("H265") || text.Contains("X265") || text.Contains("H.265")) return "HEVC";
-            if (text.Contains("H264") || text.Contains("X264") || text.Contains("AVC") || text.Contains("H.264")) return "AVC";
-            return string.Empty;
-        }
+        if (string.Equals(ext, ".swf", StringComparison.OrdinalIgnoreCase)) return "Flash";
+        if (upper.Contains("AV1")) return "AV1";
+        if (upper.Contains("HEVC") || upper.Contains("H265") || upper.Contains("X265") || upper.Contains("H.265")) return "HEVC";
+        if (upper.Contains("H264") || upper.Contains("X264") || upper.Contains("AVC") || upper.Contains("H.264")) return "AVC";
+        return string.Empty;
     }
 
     public string RemainingText

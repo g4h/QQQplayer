@@ -62,10 +62,10 @@ public sealed class MpvThumbnailExtractor : IThumbnailExtractor, IDisposable
                 var duration = mpv.GetPropertyDouble("duration") ?? 0;
                 var seek = at?.TotalSeconds ?? (duration > 20 ? 10 : Math.Max(0, duration * 0.1));
                 if (seek > 0)
-                    mpv.TryCommand("seek", seek.ToString("0.###", CultureInfo.InvariantCulture), "absolute");
+                    mpv.TryCommand("seek", seek.ToString("0.###", CultureInfo.InvariantCulture), "absolute+keyframes");
 
                 try { File.Delete(outputPath); } catch { }
-                if (mpv.TryCommand("screenshot-to-file", outputPath) < 0) return false;
+                if (mpv.TryCommand("screenshot-to-file", outputPath, "video") < 0) return false;
 
                 for (var i = 0; i < 40; i++)
                 {
@@ -107,6 +107,9 @@ public sealed class MpvThumbnailExtractor : IThumbnailExtractor, IDisposable
         mpv.SetOption("terminal", "no");
         mpv.SetOption("osc", "no");
         mpv.SetOption("idle", "yes");
+        try { mpv.SetOption("vf", "lavfi=[scale='min(480,iw)':-2]"); } catch { }
+        try { mpv.SetOption("screenshot-format", "jpg"); } catch { }
+        try { mpv.SetOption("screenshot-jpeg-quality", "82"); } catch { }
         mpv.Initialize();
         mpv.StartEventPump();
         _pool[slot] = mpv;

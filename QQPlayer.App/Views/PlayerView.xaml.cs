@@ -101,16 +101,14 @@ public sealed partial class PlayerView : Page
             _topBarWindow.SetOwner(MainWindow.Instance!.Hwnd);
         }
 
-        if (_subtitleWindow is null)
+        if (_subtitleWindow is not null)
         {
-            _subtitleWindow = new PlayerSubtitleOverlayWindow();
             _subtitleWindow.Initialize(_vm);
             _subtitleWindow.SetOwner(MainWindow.Instance!.Hwnd);
         }
-        else
+        else if (_vm.IsSubtitleOverlayActive)
         {
-            _subtitleWindow.Initialize(_vm);
-            _subtitleWindow.SetOwner(MainWindow.Instance!.Hwnd);
+            EnsureSubtitleWindow();
         }
 
         _vm.PropertyChanged -= OnVmPropertyChanged;
@@ -453,6 +451,30 @@ public sealed partial class PlayerView : Page
         {
             SyncEmptyState();
         }
+        else if (e.PropertyName == nameof(PlayerViewModel.IsSubtitleOverlayActive))
+        {
+            if (_isLoaded && !_isExiting)
+            {
+                if (_vm?.IsSubtitleOverlayActive == true)
+                {
+                    EnsureSubtitleWindow();
+                    PositionVideo();
+                }
+                else
+                {
+                    _subtitleWindow?.HideOverlay();
+                }
+            }
+        }
+    }
+
+    private void EnsureSubtitleWindow()
+    {
+        if (_subtitleWindow is not null || _vm is null || MainWindow.Instance is null) return;
+        var win = new PlayerSubtitleOverlayWindow();
+        win.Initialize(_vm);
+        win.SetOwner(MainWindow.Instance.Hwnd);
+        _subtitleWindow = win;
     }
 
     private void SyncEmptyState()
@@ -587,17 +609,25 @@ public sealed partial class PlayerView : Page
         }
 
         // 4. Floating interactive subtitle layer
-        var isChromeVisible = _overlayWindow?.IsOverlayVisible == true;
-        var subMargin = isChromeVisible ? 110 : 36;
-        _subtitleWindow?.SetTopmost(isFullscreen);
-        _subtitleWindow?.SetViewport(screen.X, screen.Y, videoPixelW, videoPixelH, scale, subMargin);
         if (_vm?.IsSubtitleOverlayActive == true)
         {
-            _subtitleWindow?.ShowOverlay();
+            EnsureSubtitleWindow();
+            if (_subtitleWindow is not null)
+            {
+                var isChromeVisible = _overlayWindow?.IsOverlayVisible == true;
+                var subMargin = isChromeVisible ? 110 : 36;
+                _subtitleWindow.SetTopmost(isFullscreen);
+                _subtitleWindow.SetViewport(screen.X, screen.Y, videoPixelW, videoPixelH, scale, subMargin);
+                _subtitleWindow.ShowOverlay();
+            }
         }
-        else
+        else if (_subtitleWindow is not null)
         {
-            _subtitleWindow?.HideOverlay();
+            var isChromeVisible = _overlayWindow?.IsOverlayVisible == true;
+            var subMargin = isChromeVisible ? 110 : 36;
+            _subtitleWindow.SetTopmost(isFullscreen);
+            _subtitleWindow.SetViewport(screen.X, screen.Y, videoPixelW, videoPixelH, scale, subMargin);
+            _subtitleWindow.HideOverlay();
         }
     }
 

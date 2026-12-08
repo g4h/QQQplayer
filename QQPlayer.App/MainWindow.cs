@@ -331,6 +331,8 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private int _jfMenuRefreshInFlight;
+
     /// <summary>Rebuilds the left nav with one item per media library, then player.</summary>
     public async Task RefreshLibraryMenuAsync()
     {
@@ -348,15 +350,38 @@ public sealed partial class MainWindow : Window
             }
 
             var library = App.Services.Resolve<MediaLibraryService>();
-            var libraries = await library.GetLibrariesAsync();
-            var favFolders = await library.GetFavoriteFoldersAsync();
-            List<QQPlayer.Core.Jellyfin.JellyfinView>? jfViews = null;
+            var librariesTask = library.GetLibrariesAsync();
+            var favFoldersTask = library.GetFavoriteFoldersAsync();
+            await Task.WhenAll(librariesTask, favFoldersTask);
+            var libraries = await librariesTask;
+            var favFolders = await favFoldersTask;
+
+            IReadOnlyList<QQPlayer.Core.Jellyfin.JellyfinView>? jfViews = null;
             try
             {
                 var jellyfin = App.Services.Resolve<JellyfinClient>();
                 if (jellyfin.IsConnected)
                 {
-                    jfViews = await jellyfin.GetViewsAsync();
+                    jfViews = jellyfin.TryGetCachedViews();
+                    if (jfViews is null && Interlocked.CompareExchange(ref _jfMenuRefreshInFlight, 1, 0) == 0)
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var fetched = await jellyfin.GetViewsAsync().ConfigureAwait(false);
+                                if (fetched.Count > 0)
+                                    DispatcherQueue.TryEnqueue(() => _ = RefreshLibraryMenuAsync());
+                            }
+                            catch
+                            {
+                            }
+                            finally
+                            {
+                                Interlocked.Exchange(ref _jfMenuRefreshInFlight, 0);
+                            }
+                        });
+                    }
                 }
             }
             catch
@@ -832,31 +857,14 @@ public sealed partial class MainWindow : Window
                 }).ToList();
 
                 var currentIndex = queueFiles.FindIndex(f => f.ExternalId == item.ExternalId);
-                if (queueFiles.Count == 0 || currentIndex < 0)
+                if (queueFiles.Count > 0 && currentIndex >= 0)
                 {
-                    try
-                    {
-                        var jfItem = await jellyfin.GetItemAsync(item.ExternalId);
-                        if (!string.IsNullOrEmpty(jfItem?.ParentId))
-                        {
-                            var siblings = await jellyfin.GetChildrenAsync(jfItem.ParentId);
-                            queueFiles = siblings.Where(s => s.IsPlayable).Select(s => new MediaFile
-                            {
-                                Id = 0,
-                                ExternalId = s.Id,
-                                FileName = s.Name,
-                                Ext = System.IO.Path.GetExtension(s.Name),
-                                Path = s.Id
-                            }).ToList();
-                            currentIndex = queueFiles.FindIndex(f => f.ExternalId == item.ExternalId);
-                        }
-                    }
-                    catch { }
+                    queue.SetQueue(queueFiles, currentIndex);
                 }
-
-                if (queueFiles.Count > 0)
+                else
                 {
-                    queue.SetQueue(queueFiles, Math.Max(0, currentIndex));
+                    var jfVm = App.Services.Resolve<PlayerViewModel>();
+                    _ = LoadJellyfinSiblingQueueAsync(jellyfin, queue, jfVm, item.ExternalId, jfVm.PlayGeneration);
                 }
 
                 var media = new MediaFile
@@ -930,16 +938,21 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                await flashEngine.StopAsync();
+                if (flashEngine.IsActive)
+                    await flashEngine.StopAsync();
                 if (generation != vm.PlayGeneration) return;
 
                 var jellyfin = App.Services.Resolve<JellyfinClient>();
-                var playback = await jellyfin.ResolvePlaybackAsync(media.ExternalId);
+                var playbackTask = jellyfin.ResolvePlaybackAsync(media.ExternalId);
+                var resumeTask = startPosition > 0
+                    ? Task.FromResult<double?>(null)
+                    : manager.GetResumePointAsync(jellyfin.Progress, media.ExternalId);
+                await Task.WhenAll(playbackTask, resumeTask);
+                var playback = await playbackTask;
+                var resume = await resumeTask;
                 if (generation != vm.PlayGeneration) return;
 
                 manager.Player.SetHttpHeaders(jellyfin.GetPlaybackHttpHeaderFields());
-                var resume = await manager.GetResumePointAsync(jellyfin.Progress, media.ExternalId);
-                if (generation != vm.PlayGeneration) return;
 
                 media.Path = playback.Url;
                 var videoHost = App.Services.Resolve<VideoSurfaceHost>();
@@ -960,17 +973,59 @@ public sealed partial class MainWindow : Window
         }
 
         manager.Player.SetHttpHeaders(null);
-        await flashEngine.StopAsync();
+        if (flashEngine.IsActive)
+            await flashEngine.StopAsync();
         if (generation != vm.PlayGeneration) return;
         var videoHost2 = App.Services.Resolve<VideoSurfaceHost>();
         videoHost2.Attach(manager.Player);
         NavigateToPlayer();
-        var queue = App.Services.Resolve<PlaybackQueueService>();
-        var directoryQueue = await App.Services.Resolve<MediaLibraryService>().GetPlaybackQueueAsync(media.Path);
-        if (generation != vm.PlayGeneration) return;
-        var index = directoryQueue.FindIndex(m => string.Equals(m.Path, media.Path, StringComparison.OrdinalIgnoreCase));
-        if (directoryQueue.Count > 0) queue.SetQueue(directoryQueue, index);
+        _ = LoadLocalPlaybackQueueAsync(media, generation, vm);
         await manager.StartPlaybackAsync(media, startPosition);
+    }
+
+    private static async Task LoadJellyfinSiblingQueueAsync(
+        JellyfinClient jellyfin, PlaybackQueueService queue, PlayerViewModel vm, string itemId, int generation)
+    {
+        try
+        {
+            var jfItem = await jellyfin.GetItemAsync(itemId).ConfigureAwait(false);
+            if (generation != vm.PlayGeneration || string.IsNullOrEmpty(jfItem?.ParentId)) return;
+            var siblings = await jellyfin.GetChildrenAsync(jfItem.ParentId).ConfigureAwait(false);
+            if (generation != vm.PlayGeneration) return;
+            var queueFiles = siblings.Where(s => s.IsPlayable).Select(s => new MediaFile
+            {
+                Id = 0,
+                ExternalId = s.Id,
+                FileName = s.Name,
+                Ext = System.IO.Path.GetExtension(s.Name),
+                Path = s.Id
+            }).ToList();
+            var currentIndex = queueFiles.FindIndex(f => f.ExternalId == itemId);
+            if (queueFiles.Count > 0)
+            {
+                queue.SetQueue(queueFiles, Math.Max(0, currentIndex));
+                vm.RefreshAdjacentForCurrent();
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static async Task LoadLocalPlaybackQueueAsync(MediaFile media, int generation, PlayerViewModel vm)
+    {
+        try
+        {
+            var queue = App.Services.Resolve<PlaybackQueueService>();
+            var directoryQueue = await App.Services.Resolve<MediaLibraryService>().GetPlaybackQueueAsync(media.Path).ConfigureAwait(false);
+            if (generation != vm.PlayGeneration || directoryQueue.Count == 0) return;
+            var index = directoryQueue.FindIndex(m => string.Equals(m.Path, media.Path, StringComparison.OrdinalIgnoreCase));
+            queue.SetQueue(directoryQueue, index);
+            vm.RefreshAdjacentForCurrent();
+        }
+        catch
+        {
+        }
     }
 
     public async void PlayPath(string path)
@@ -980,7 +1035,7 @@ public sealed partial class MainWindow : Window
             if (!File.Exists(path) || !MediaFilePolicy.IsSupportedFile(path)) return;
             var library = App.Services.Resolve<MediaLibraryService>();
             var manager = App.Services.Resolve<PlaybackManager>();
-            var media = await library.GetOrCreateMediaByPathAsync(path);
+            var media = await library.GetOrCreateMediaByPathAsync(path, probeMetadata: false);
             if (media is null) return;
             var resume = await manager.GetResumePointAsync(media);
             await PlayMediaAsync(media, resume ?? 0);

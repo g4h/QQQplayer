@@ -10,8 +10,35 @@ namespace QQPlayer.Data;
 public static class DbInitializer
 {
     /// <summary>Schema version for one-time data repairs stored in SQLite <c>user_version</c>.</summary>
-    private const long SchemaVersion = 1;
+    private const long SchemaVersion = 2;
     private static readonly SqlitePragmaInterceptor PragmaInterceptor = new();
+
+    private static bool TryFastPath(string connectionString)
+    {
+        try
+        {
+            using var conn = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version;";
+            var verObj = cmd.ExecuteScalar();
+            var version = verObj is null or DBNull ? 0 : Convert.ToInt64(verObj);
+            if (version < SchemaVersion) return false;
+
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('MediaFile','Library','HiddenFolder','FavoriteFolder');";
+            var countObj = cmd.ExecuteScalar();
+            var count = countObj is null or DBNull ? 0 : Convert.ToInt64(countObj);
+            if (count != 4) return false;
+
+            cmd.CommandText = "PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;";
+            cmd.ExecuteNonQuery();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private sealed class SqlitePragmaInterceptor : DbConnectionInterceptor
     {
@@ -52,6 +79,12 @@ public static class DbInitializer
 
     public static void Initialize(string connectionString, ILogger? logger = null)
     {
+        if (TryFastPath(connectionString))
+        {
+            logger?.LogInformation("Database ready (fast path) at {ConnectionString}", connectionString);
+            return;
+        }
+
         var options = CreateOptions(connectionString);
 
         using var db = new QplayerDbContext(options);
@@ -68,12 +101,12 @@ public static class DbInitializer
         // One-time repairs (full-table dedup + scope backfill) are expensive on large
         // libraries, so they run only when the recorded schema version is behind. New
         // rows always carry PathKey/LibraryId/Directory, so they never need re-running.
-        if (GetUserVersion(db) < SchemaVersion)
+        var currentVersion = GetUserVersion(db);
+        if (currentVersion < 1)
         {
             EnsureMediaPathKeyColumn(db);
             BackfillMediaPathKey(db);
             BackfillMediaScope(db);
-            SetUserVersion(db);
         }
 
         // Legacy migration: pre-Library rows had no LibraryId (0). Create a default
@@ -91,6 +124,9 @@ public static class DbInitializer
             }
             db.SaveChanges();
         }
+
+        if (currentVersion < SchemaVersion)
+            SetUserVersion(db);
 
         logger?.LogInformation("Database ready at {ConnectionString}", connectionString);
     }

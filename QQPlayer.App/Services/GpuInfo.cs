@@ -8,15 +8,22 @@ public static class GpuInfo
     private const string DisplayClassKey =
         @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
 
-    public static bool HasNvidiaGpu() => GetAdapterNames().Any(n => n.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase));
+    private static readonly Lazy<IReadOnlyList<string>> CachedAdapters =
+        new(ReadAdapterNames, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    private static readonly Lazy<bool> CachedHasNvidia =
+        new(() => CachedAdapters.Value.Any(n => n.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+
+    public static bool HasNvidiaGpu() => CachedHasNvidia.Value;
 
     public static string GetAdapterSummary()
     {
-        var names = GetAdapterNames();
+        var names = CachedAdapters.Value;
         return names.Count == 0 ? "未检测到显示适配器" : string.Join(" / ", names);
     }
 
-    private static List<string> GetAdapterNames()
+    private static IReadOnlyList<string> ReadAdapterNames()
     {
         var result = new List<string>();
         try

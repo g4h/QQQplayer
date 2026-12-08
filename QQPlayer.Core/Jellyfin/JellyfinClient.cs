@@ -72,6 +72,7 @@ public sealed class JellyfinClient : IDisposable
         UserId = s.JellyfinUserId;
         AccessToken = s.JellyfinAccessToken;
         _missingImages.Clear();
+        InvalidateViewsCache();
         RecreateHttp(s.JellyfinIgnoreCertificateErrors);
         IsConnected = true;
     }
@@ -80,6 +81,7 @@ public sealed class JellyfinClient : IDisposable
     {
         ServerUrl = NormalizeUrl(serverUrl);
         _missingImages.Clear();
+        InvalidateViewsCache();
         RecreateHttp(ignoreCert);
         try
         {
@@ -127,6 +129,7 @@ public sealed class JellyfinClient : IDisposable
         AccessToken = string.Empty;
         UserId = string.Empty;
         _missingImages.Clear();
+        InvalidateViewsCache();
         var s = _settings.Load();
         s.JellyfinAccessToken = string.Empty;
         s.JellyfinUserId = string.Empty;
@@ -134,12 +137,41 @@ public sealed class JellyfinClient : IDisposable
         ConnectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    private List<JellyfinView>? _cachedViews;
+    private long _cachedViewsAtMs;
+    private const long ViewsCacheTtlMs = 15_000;
+
+    private void InvalidateViewsCache()
+    {
+        Volatile.Write(ref _cachedViews, null);
+        Volatile.Write(ref _cachedViewsAtMs, 0);
+    }
+
+    public IReadOnlyList<JellyfinView>? TryGetCachedViews()
+    {
+        if (!IsConnected) return null;
+        var cached = Volatile.Read(ref _cachedViews);
+        if (cached is null) return null;
+        if (Environment.TickCount64 - Volatile.Read(ref _cachedViewsAtMs) >= ViewsCacheTtlMs)
+            return null;
+        return cached.ToList();
+    }
+
     public async Task<List<JellyfinView>> GetViewsAsync(CancellationToken ct = default)
     {
+        if (TryGetCachedViews() is { } cached)
+            return cached.ToList();
+
         var result = await GetAsync<JellyfinQueryResult>($"/Users/{UserId}/Views", ct).ConfigureAwait(false);
-        return (result?.Items ?? new())
+        var views = (result?.Items ?? new())
             .Select(i => new JellyfinView(i.Id, i.Name, i.Type))
             .ToList();
+        if (IsConnected)
+        {
+            Volatile.Write(ref _cachedViews, views);
+            Volatile.Write(ref _cachedViewsAtMs, Environment.TickCount64);
+        }
+        return views.ToList();
     }
 
     public async Task<List<JellyfinItem>> GetChildrenAsync(string parentId, CancellationToken ct = default)

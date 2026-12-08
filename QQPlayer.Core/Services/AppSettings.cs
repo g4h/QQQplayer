@@ -107,6 +107,23 @@ public sealed class AppSettings
     /// <summary>Custom keyboard shortcut mappings (ActionName -> GestureString).</summary>
     public Dictionary<string, string> CustomShortcuts { get; set; } = new();
 
+    internal AppSettings Clone()
+    {
+        var copy = (AppSettings)MemberwiseClone();
+        copy.LibraryFolders = LibraryFolders is null
+            ? new List<FolderSetting>()
+            : LibraryFolders.Select(f => new FolderSetting
+            {
+                Path = f.Path,
+                Recursive = f.Recursive,
+                IsActive = f.IsActive
+            }).ToList();
+        copy.CustomShortcuts = CustomShortcuts is null
+            ? new Dictionary<string, string>()
+            : new Dictionary<string, string>(CustomShortcuts);
+        return copy;
+    }
+
     public sealed class FolderSetting
     {
         public string Path { get; set; } = string.Empty;
@@ -119,6 +136,8 @@ public sealed class SettingsStore
 {
     private readonly string _filePath;
     private readonly object _gate = new();
+    private AppSettings? _cached;
+    private DateTime _cachedWriteTimeUtc;
 
     public SettingsStore(string filePath)
     {
@@ -139,8 +158,15 @@ public sealed class SettingsStore
             {
                 if (File.Exists(_filePath))
                 {
+                    var writeUtc = File.GetLastWriteTimeUtc(_filePath);
+                    if (_cached is not null && writeUtc == _cachedWriteTimeUtc)
+                        return _cached.Clone();
+
                     var json = File.ReadAllText(_filePath);
-                    return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                    var loaded = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                    _cached = loaded;
+                    _cachedWriteTimeUtc = writeUtc;
+                    return _cached.Clone();
                 }
             }
             catch
@@ -161,6 +187,8 @@ public sealed class SettingsStore
             var tmp = _filePath + ".tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, _filePath, overwrite: true);
+            _cached = settings.Clone();
+            try { _cachedWriteTimeUtc = File.GetLastWriteTimeUtc(_filePath); } catch { _cachedWriteTimeUtc = DateTime.UtcNow; }
         }
     }
 }

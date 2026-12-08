@@ -212,36 +212,60 @@ public partial class App : Application
         Services.Register(() => extractor);
         Services.Register(() => jellyfin);
 
-        var dictionaryService = new DictionaryService(Logger);
-        var flashEngine = new FlashPlaybackEngine(history, Logger);
         void SyncLibraryPause() =>
-            library.SetBackgroundWorkPaused(playbackManager.CurrentMedia is not null || flashEngine.IsActive);
+            library.SetBackgroundWorkPaused(playbackManager.CurrentMedia is not null ||
+                (Services.TryResolveExisting<FlashPlaybackEngine>(out var fe) && fe!.IsActive));
         playbackManager.PlaybackActivityChanged += SyncLibraryPause;
-        flashEngine.MediaLoaded += (_, _) => SyncLibraryPause();
-        flashEngine.PlaybackEnded += (_, _) => SyncLibraryPause();
-        var subtitleTranslator = new SubtitleTranslationService(Logger);
-        var subtitleAsr = new SubtitleAsrService(Logger);
-        var subtitleLookahead = new SubtitleLookahead(Logger);
-        var rifeRuntime = new RifeRuntimeManager(services.Settings, Logger);
-        subtitleTranslator.ConfirmDownloadAsync = (option, ct) => ConfirmModelDownloadAsync(option, dispatcherQueue, ct, "下载翻译模型");
-        subtitleAsr.ConfirmDownloadAsync = (option, ct) => ConfirmModelDownloadAsync(option, dispatcherQueue, ct, "下载语音识别模型");
-        Services.Register<IDictionaryService>(() => dictionaryService);
-        Services.Register(() => dictionaryService);
+        Services.Register<IDictionaryService>(() => Services.Resolve<DictionaryService>(), singleton: false);
+        Services.RegisterLazy(() => new DictionaryService(Logger));
+        Services.RegisterLazy(() =>
+        {
+            var fe = new FlashPlaybackEngine(history, Logger);
+            fe.MediaLoaded += (_, _) => SyncLibraryPause();
+            fe.PlaybackEnded += (_, _) => SyncLibraryPause();
+            return fe;
+        });
+        Services.RegisterLazy(() =>
+        {
+            var translator = new SubtitleTranslationService(Logger);
+            translator.ConfirmDownloadAsync = (option, ct) => ConfirmModelDownloadAsync(option, dispatcherQueue, ct, "下载翻译模型");
+            return translator;
+        });
+        Services.RegisterLazy(() =>
+        {
+            var asr = new SubtitleAsrService(Logger);
+            asr.ConfirmDownloadAsync = (option, ct) => ConfirmModelDownloadAsync(option, dispatcherQueue, ct, "下载语音识别模型");
+            return asr;
+        });
+        Services.RegisterLazy(() => new SubtitleLookahead(Logger));
+        Services.RegisterLazy(() => new RifeRuntimeManager(services.Settings, Logger));
         Services.Register(() => history);
         Services.Register(() => thumbnails);
         Services.Register(() => library);
         Services.Register(() => playbackManager);
         Services.Register(() => playbackQueue);
-        Services.Register(() => flashEngine);
-        Services.Register(() => subtitleTranslator);
-        Services.Register(() => subtitleAsr);
-        Services.Register(() => subtitleLookahead);
-        Services.Register(() => rifeRuntime);
         Services.Register(() => new HomeViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
-        Services.Register(() => new FavoritesViewModel(library, dispatcherQueue));
-        Services.Register(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
-        Services.Register(() => new PlayerViewModel(playbackManager, playbackQueue, flashEngine, library, dispatcherQueue, settingsStore, subtitleTranslator, subtitleLookahead, subtitleAsr));
-        Services.Register(() => new SettingsViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue, subtitleTranslator, rifeRuntime, subtitleAsr));
+        Services.RegisterLazy(() => new FavoritesViewModel(library, dispatcherQueue));
+        Services.RegisterLazy(() => new LibraryViewModel(library, playbackManager, settingsStore, jellyfin, dispatcherQueue));
+        Services.RegisterLazy(() => new PlayerViewModel(
+            playbackManager,
+            playbackQueue,
+            Services.Resolve<FlashPlaybackEngine>(),
+            library,
+            dispatcherQueue,
+            settingsStore,
+            Services.Resolve<SubtitleTranslationService>(),
+            Services.Resolve<SubtitleLookahead>(),
+            Services.Resolve<SubtitleAsrService>()));
+        Services.RegisterLazy(() => new SettingsViewModel(
+            library,
+            playbackManager,
+            settingsStore,
+            jellyfin,
+            dispatcherQueue,
+            Services.Resolve<SubtitleTranslationService>(),
+            Services.Resolve<RifeRuntimeManager>(),
+            Services.Resolve<SubtitleAsrService>()));
 
         // Restore watchers only — a full rescan is explicit (toolbar button).
         _ = RestoreLibraryAsync(library, thumbnails);
@@ -251,9 +275,10 @@ public partial class App : Application
     /// <summary>Worker-thread part of startup: database migration, mpv and the enhancement pipeline.</summary>
     private static StartupServices CreatePlaybackServices(string appData, string dbPath, AppSettings saved)
     {
-        DbInitializer.Initialize(DbInitializer.BuildConnectionString(dbPath), Logger);
+        var connStr = DbInitializer.BuildConnectionString(dbPath);
+        var dbTask = Task.Run(() => DbInitializer.Initialize(connStr, Logger));
 
-        var dbOptions = DbInitializer.CreateOptions(DbInitializer.BuildConnectionString(dbPath));
+        var dbOptions = DbInitializer.CreateOptions(connStr);
         Func<QplayerDbContext> dbFactory = () => new QplayerDbContext(dbOptions);
         var history = new PlaybackHistoryService(dbFactory);
         var thumbnails = new ThumbnailService(dbFactory, Path.Combine(appData, "thumbnails"), Logger);
@@ -293,6 +318,7 @@ public partial class App : Application
         player.SetMute(saved.IsMuted);
         player.SetSpeed(saved.PlaybackSpeed);
 
+        dbTask.GetAwaiter().GetResult();
         return new StartupServices(player, pipeline, history, thumbnails, dbFactory, saved);
     }
 
@@ -383,9 +409,17 @@ public partial class App : Application
     {
         try
         {
-            try { Services.Resolve<PlayerViewModel>().PrepareForShutdown(); }
+            try
+            {
+                if (Services.TryResolveExisting<PlayerViewModel>(out var playerVm))
+                    playerVm!.PrepareForShutdown();
+            }
             catch (Exception ex) { Logger?.LogWarning(ex, "Player shutdown prepare failed"); }
-            try { Services.Resolve<PlaybackManager>().Pipeline.NotifyPlaybackStopped(); }
+            try
+            {
+                if (Services.TryResolveExisting<PlaybackManager>(out var pm))
+                    pm!.Pipeline.NotifyPlaybackStopped();
+            }
             catch (Exception ex) { Logger?.LogWarning(ex, "Pipeline stop failed"); }
             try { MainWindowInstance?.ClosePlayerChrome(); }
             catch (Exception ex) { Logger?.LogWarning(ex, "Overlay close failed"); }
@@ -393,8 +427,8 @@ public partial class App : Application
             VideoSurfaceHost? videoHost = null;
             try
             {
-                videoHost = Services.Resolve<VideoSurfaceHost>();
-                videoHost.Hide();
+                if (Services.TryResolveExisting(out videoHost))
+                    videoHost!.Hide();
             }
             catch (Exception ex) { Logger?.LogWarning(ex, "Video surface hide failed"); }
 
@@ -413,20 +447,20 @@ public partial class App : Application
 
     private static void Teardown()
     {
-        try { Services.Resolve<PlaybackManager>().Dispose(); }
+        try { if (Services.TryResolveExisting<PlaybackManager>(out var pm)) pm!.Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Playback dispose failed"); }
 
-        try { Services.Resolve<MediaLibraryService>().Dispose(); }
+        try { if (Services.TryResolveExisting<MediaLibraryService>(out var lib)) lib!.Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Library dispose failed"); }
 
-        try { Services.Resolve<FlashPlaybackEngine>().Dispose(); }
+        try { if (Services.TryResolveExisting<FlashPlaybackEngine>(out var fe)) fe!.Dispose(); }
         catch (Exception ex) { Logger?.LogWarning(ex, "Flash playback engine dispose failed"); }
 
-        try { Services.Resolve<JellyfinClient>().Dispose(); } catch { }
-        try { Services.Resolve<MpvMediaProbe>().Dispose(); } catch { }
-        try { Services.Resolve<MpvThumbnailExtractor>().Dispose(); } catch { }
-        try { Services.Resolve<SubtitleTranslationService>().Dispose(); } catch { }
-        try { Services.Resolve<SubtitleAsrService>().Dispose(); } catch { }
-        try { Services.Resolve<SubtitleLookahead>().Dispose(); } catch { }
+        try { if (Services.TryResolveExisting<JellyfinClient>(out var jf)) jf!.Dispose(); } catch { }
+        try { if (Services.TryResolveExisting<MpvMediaProbe>(out var probe)) probe!.Dispose(); } catch { }
+        try { if (Services.TryResolveExisting<MpvThumbnailExtractor>(out var ext)) ext!.Dispose(); } catch { }
+        try { if (Services.TryResolveExisting<SubtitleTranslationService>(out var tr)) tr!.Dispose(); } catch { }
+        try { if (Services.TryResolveExisting<SubtitleAsrService>(out var asr)) asr!.Dispose(); } catch { }
+        try { if (Services.TryResolveExisting<SubtitleLookahead>(out var la)) la!.Dispose(); } catch { }
     }
 }

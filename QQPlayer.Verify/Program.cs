@@ -86,6 +86,8 @@ public static class Program
         await MissingThumbnailTerminationTestAsync();
         await MpvMediaProbeConcurrencyTestAsync();
         await RegressionBatch1And2TestsAsync();
+        await PerformancePackTestsAsync();
+        await Priority2PerfTestsAsync();
 
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -1963,6 +1965,244 @@ public static class Program
         finally
         {
             try { File.Delete(y4mPath); } catch { }
+        }
+    }
+
+    private static async Task PerformancePackTestsAsync()
+    {
+        // 1. SettingsStore memory cache + clone isolation + Save refresh
+        var settingsPath = Path.Combine(Path.GetTempPath(), $"qplayer-settings-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(settingsPath);
+            store.Save(new AppSettings
+            {
+                Volume = 77,
+                CustomShortcuts = new Dictionary<string, string> { ["Play"] = "Space" }
+            });
+            var s1 = store.Load();
+            s1.Volume = 10;
+            s1.CustomShortcuts["Play"] = "P";
+
+            var s2 = store.Load();
+            Check("settings-cache-clone-isolated",
+                s2.Volume == 77 && s2.CustomShortcuts.TryGetValue("Play", out var k) && k == "Space",
+                $"vol={s2.Volume}");
+
+            s2.Volume = 42;
+            store.Save(s2);
+            var s3 = store.Load();
+            Check("settings-save-updates-cache", s3.Volume == 42, $"vol={s3.Volume}");
+        }
+        finally
+        {
+            try { File.Delete(settingsPath); } catch { }
+            try { File.Delete(settingsPath + ".tmp"); } catch { }
+        }
+
+        // 2. DbInitializer fast path on second init (user_version == 2) & MediaLibraryService queue/backfill
+        var dbPath = Path.Combine(Path.GetTempPath(), $"qplayer-perf-{Guid.NewGuid():N}.db");
+        var mediaDir = Path.Combine(Path.GetTempPath(), $"qplayer-perf-media-{Guid.NewGuid():N}");
+        var thumbDir = Path.Combine(Path.GetTempPath(), $"qplayer-perf-thumbs-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(mediaDir);
+            var ep1 = Path.Combine(mediaDir, "ep1.mkv");
+            var ep2 = Path.Combine(mediaDir, "ep2.mkv");
+            await File.WriteAllBytesAsync(ep1, new byte[] { 1, 2, 3, 4 });
+            await File.WriteAllBytesAsync(ep2, new byte[] { 1, 2, 3, 4 });
+
+            var connStr = DbInitializer.BuildConnectionString(dbPath);
+            DbInitializer.Initialize(connStr);
+            DbInitializer.Initialize(connStr);
+
+            long userVersion = 0;
+            await using (var conn = new Microsoft.Data.Sqlite.SqliteConnection(connStr))
+            {
+                await conn.OpenAsync();
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = "PRAGMA user_version;";
+                userVersion = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+            }
+            Check("db-fastpath-user-version-2", userVersion == 2, $"user_version={userVersion}");
+
+            var dbOptions = DbInitializer.CreateOptions(connStr);
+            Func<QplayerDbContext> factory = () => new QplayerDbContext(dbOptions);
+            var countingProbe = new CountingProbe();
+            var thumbnails = new ThumbnailService(factory, thumbDir);
+            await using var library = new MediaLibraryService(factory, thumbnails, probe: countingProbe, extractor: null);
+
+            var m1 = await library.GetOrCreateMediaByPathAsync(ep1, probeMetadata: false);
+            Check("direct-play-skips-probe",
+                countingProbe.Calls == 0 && m1 is not null && m1.Duration is null,
+                $"calls={countingProbe.Calls}, dur={m1?.Duration}");
+
+            if (m1 is not null)
+            {
+                await library.UpdateMediaMetadataAsync(m1.Id, 123.5, 1920, 1080, "h264", "aac");
+                var refreshed = await library.GetMediaAsync(m1.Id);
+                Check("metadata-backfill-updates",
+                    refreshed is not null && refreshed.Duration == 123.5 && refreshed.Width == 1920 && refreshed.Height == 1080,
+                    $"dur={refreshed?.Duration}, w={refreshed?.Width}");
+            }
+
+            var queue = await library.GetPlaybackQueueAsync(ep1);
+            Check("playback-queue-indexed-pathkey",
+                queue.Count == 2 && m1 is not null && queue[0].Id == m1.Id && queue[1].Id == 0,
+                $"count={queue.Count}, ids={string.Join(',', queue.Select(x => x.Id))}");
+        }
+        finally
+        {
+            try { if (Directory.Exists(mediaDir)) Directory.Delete(mediaDir, true); } catch { }
+            try { if (Directory.Exists(thumbDir)) Directory.Delete(thumbDir, true); } catch { }
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                try { File.Delete(dbPath + suffix); } catch { }
+            }
+        }
+
+        // 3. MpvPlayer native start= resume and reset on reload
+        var y4mPath = Path.Combine(Path.GetTempPath(), $"qplayer-start-prop-{Guid.NewGuid():N}.y4m");
+        try
+        {
+            const int w = 64, h = 64;
+            await using (var fs = new FileStream(y4mPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await fs.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"YUV4MPEG2 W{w} H{h} F24:1 Ip A1:1 C420jpeg\n"));
+                var frameTag = System.Text.Encoding.ASCII.GetBytes("FRAME\n");
+                var yPlane = new byte[w * h];
+                var uvPlane = new byte[(w / 2) * (h / 2)];
+                Array.Fill(uvPlane, (byte)128);
+                for (var f = 0; f < 96; f++) // 4 seconds
+                {
+                    await fs.WriteAsync(frameTag);
+                    await fs.WriteAsync(yPlane);
+                    await fs.WriteAsync(uvPlane);
+                    await fs.WriteAsync(uvPlane);
+                }
+            }
+
+            using var mpv = new QQPlayer.Playback.MpvInstance(new VerifyLogger());
+            mpv.SetOption("vo", "null");
+            mpv.SetOption("ao", "null");
+            using var player = new QQPlayer.Playback.MpvPlayer(mpv, new VerifyLogger());
+
+            var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.FileReady += () => readyTcs.TrySetResult();
+            player.ApplyBaseOptions();
+            player.Initialize();
+
+            player.Load(y4mPath, startPosition: 1.5);
+            await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            player.Pause();
+            await Task.Delay(80);
+            var pos1 = player.Position ?? -1;
+            Check("mpv-native-start-resumes", pos1 >= 1.0, $"pos1={pos1:F3}");
+
+            readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.Load(y4mPath, startPosition: 0);
+            await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            player.Pause();
+            await Task.Delay(80);
+            var pos2 = player.Position ?? -1;
+            Check("mpv-native-start-resets-on-zero", pos2 >= 0 && pos2 < 0.8, $"pos2={pos2:F3}");
+        }
+        finally
+        {
+            try { File.Delete(y4mPath); } catch { }
+        }
+    }
+
+    private static async Task Priority2PerfTestsAsync()
+    {
+        var y4mPath = Path.Combine(Path.GetTempPath(), $"qplayer-p2-thumb-{Guid.NewGuid():N}.y4m");
+        var thumbOut = Path.Combine(Path.GetTempPath(), $"qplayer-p2-thumb-{Guid.NewGuid():N}.jpg");
+        var dbPath = Path.Combine(Path.GetTempPath(), $"qplayer-p2-{Guid.NewGuid():N}.db");
+        var thumbDir = Path.Combine(Path.GetTempPath(), $"qplayer-p2-thumbs-{Guid.NewGuid():N}");
+        try
+        {
+            const int w = 640, h = 360;
+            await using (var fs = new FileStream(y4mPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await fs.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"YUV4MPEG2 W{w} H{h} F24:1 Ip A1:1 C420jpeg\n"));
+                var frameTag = System.Text.Encoding.ASCII.GetBytes("FRAME\n");
+                var yPlane = new byte[w * h];
+                var uvPlane = new byte[(w / 2) * (h / 2)];
+                Array.Fill(uvPlane, (byte)128);
+                for (var f = 0; f < 48; f++) // 2 seconds
+                {
+                    await fs.WriteAsync(frameTag);
+                    Array.Fill(yPlane, (byte)32);
+                    for (var y = 40; y < h - 40; y++)
+                        Array.Fill(yPlane, (byte)210, y * w + 100, 120);
+                    await fs.WriteAsync(yPlane);
+                    await fs.WriteAsync(uvPlane);
+                    await fs.WriteAsync(uvPlane);
+                }
+            }
+
+            // 1. MpvThumbnailExtractor outputs scaled JPEG
+            using var extractor = new QQPlayer.Playback.MpvThumbnailExtractor(new VerifyLogger());
+            var ok = extractor.ExtractThumbnail(y4mPath, thumbOut, TimeSpan.FromSeconds(0.5));
+            var thumbBytes = ok && File.Exists(thumbOut) ? await File.ReadAllBytesAsync(thumbOut) : Array.Empty<byte>();
+            var isJpeg = thumbBytes.Length > 100 && thumbBytes.Length < 60_000 && thumbBytes[0] == 0xFF && thumbBytes[1] == 0xD8;
+            Check("thumb-extractor-scaled-jpg", isJpeg, $"ok={ok}, bytes={thumbBytes.Length}");
+
+            // 2. ThumbnailService uses .jpg and cleans both .jpg and legacy .png
+            var connStr = DbInitializer.BuildConnectionString(dbPath);
+            DbInitializer.Initialize(connStr);
+            var dbOptions = DbInitializer.CreateOptions(connStr);
+            Func<QplayerDbContext> factory = () => new QplayerDbContext(dbOptions);
+            var thumbs = new ThumbnailService(factory, thumbDir);
+            Check("thumb-service-jpg-path", thumbs.GetThumbnailPath(123).EndsWith(".jpg", StringComparison.OrdinalIgnoreCase));
+
+            var orphanJpg = Path.Combine(thumbDir, "99991.jpg");
+            var orphanPng = Path.Combine(thumbDir, "99992.png");
+            await File.WriteAllBytesAsync(orphanJpg, new byte[] { 1, 2, 3 });
+            await File.WriteAllBytesAsync(orphanPng, new byte[] { 1, 2, 3 });
+            await thumbs.CleanupOrphanFilesAsync();
+            Check("thumb-cleanup-orphans-jpg-and-png", !File.Exists(orphanJpg) && !File.Exists(orphanPng));
+
+            var cachedJpg = Path.Combine(thumbDir, "777.jpg");
+            var cachedPng = Path.Combine(thumbDir, "777.png");
+            await File.WriteAllBytesAsync(cachedJpg, new byte[] { 1, 2, 3 });
+            await File.WriteAllBytesAsync(cachedPng, new byte[] { 1, 2, 3 });
+            thumbs.DeleteCacheFiles(new[] { 777 });
+            Check("thumb-delete-cache-jpg-and-png", !File.Exists(cachedJpg) && !File.Exists(cachedPng));
+
+            // 3. MpvPlayer.GetTracks JSON parsing
+            using var mpv = new QQPlayer.Playback.MpvInstance(new VerifyLogger());
+            mpv.SetOption("vo", "null");
+            mpv.SetOption("ao", "null");
+            using var player = new QQPlayer.Playback.MpvPlayer(mpv, new VerifyLogger());
+            var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.FileReady += () => readyTcs.TrySetResult();
+            player.ApplyBaseOptions();
+            player.Initialize();
+            player.Load(y4mPath);
+            await readyTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var tracks = player.GetTracks();
+            Check("mpv-get-tracks-json", tracks.Any(t => t.Type == "video" && t.Id > 0), $"count={tracks.Count}");
+        }
+        finally
+        {
+            try { File.Delete(y4mPath); } catch { }
+            try { File.Delete(thumbOut); } catch { }
+            try { if (Directory.Exists(thumbDir)) Directory.Delete(thumbDir, true); } catch { }
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                try { File.Delete(dbPath + suffix); } catch { }
+            }
+        }
+    }
+
+    private sealed class CountingProbe : IMediaProbe
+    {
+        public int Calls;
+        public Task<MediaProbeResult?> ProbeAsync(string filePath, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult<MediaProbeResult?>(new MediaProbeResult(600, 1920, 1080, "h264", "aac"));
         }
     }
 

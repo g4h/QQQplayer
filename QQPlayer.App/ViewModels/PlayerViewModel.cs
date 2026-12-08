@@ -30,7 +30,7 @@ public partial class PlayerViewModel : ObservableObject
     private CancellationTokenSource? _translateCts;
     private CancellationTokenSource? _prefetchCts;
     private CancellationTokenSource? _asrCts;
-    private DateTime _lastPositionUpdate;
+    private long _lastPositionDispatchMs = -1000;
     private string _mpvSubtitleText = string.Empty;
     private bool _asrOwnsSubtitle;
     private bool _asrLiveForced;
@@ -313,8 +313,8 @@ public partial class PlayerViewModel : ObservableObject
         catch { }
         try
         {
-            var settingsVm = App.Services.Resolve<SettingsViewModel>();
-            if (settingsVm.EnableSubtitleTranslation != value)
+            if (App.Services.TryResolveExisting<SettingsViewModel>(out var settingsVm)
+                && settingsVm is not null && settingsVm.EnableSubtitleTranslation != value)
                 settingsVm.EnableSubtitleTranslation = value;
         }
         catch { }
@@ -349,8 +349,8 @@ public partial class PlayerViewModel : ObservableObject
         catch { }
         try
         {
-            var settingsVm = App.Services.Resolve<SettingsViewModel>();
-            settingsVm.EnableSubtitleTranslation = false;
+            if (App.Services.TryResolveExisting<SettingsViewModel>(out var settingsVm) && settingsVm is not null)
+                settingsVm.EnableSubtitleTranslation = false;
         }
         catch { }
         SubtitleTranslationStatus = _translator.Status;
@@ -700,17 +700,18 @@ public partial class PlayerViewModel : ObservableObject
         _suppressEnhanceApply = false;
 
         // MPV Player events
-        _manager.PositionChanged += p => _dispatcher.TryEnqueue(() =>
+        _manager.PositionChanged += p =>
         {
-            if (IsFlashActive || IsScrubbing) return;
-            var now = DateTime.UtcNow;
-            if ((now - _lastPositionUpdate).TotalMilliseconds < 200) return;
-            _lastPositionUpdate = now;
-            Position = p;
-            if (string.IsNullOrWhiteSpace(_mpvSubtitleText) &&
-                (_asrOwnsSubtitle || _asrLiveForced || EnableSubtitleAsr))
-                ApplyLiveAsrText();
-        });
+            if (IsFlashActive || IsScrubbing || !ShouldDispatchPosition()) return;
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (IsFlashActive || IsScrubbing) return;
+                Position = p;
+                if (string.IsNullOrWhiteSpace(_mpvSubtitleText) &&
+                    (_asrOwnsSubtitle || _asrLiveForced || EnableSubtitleAsr))
+                    ApplyLiveAsrText();
+            });
+        };
         _manager.DurationChanged += d => _dispatcher.TryEnqueue(() => { if (!IsFlashActive) Duration = d; });
         _manager.SubtitleTextChanged += text => _dispatcher.TryEnqueue(() =>
         {
@@ -793,17 +794,23 @@ public partial class PlayerViewModel : ObservableObject
             RefreshTracks();
             RestartPrefetchLoop();
             StartAsrLoop();
+            if (_currentPlayingMedia is { Id: > 0 } readyMedia
+                && (readyMedia.Duration is null or <= 0 || readyMedia.Width is null or <= 0))
+            {
+                _ = BackfillMediaMetadataAsync(readyMedia);
+            }
         });
 
         // Flash Engine events
-        _flashEngine.PositionChanged += p => _dispatcher.TryEnqueue(() =>
+        _flashEngine.PositionChanged += p =>
         {
-            if (!IsFlashActive || IsScrubbing) return;
-            var now = DateTime.UtcNow;
-            if ((now - _lastPositionUpdate).TotalMilliseconds < 200) return;
-            _lastPositionUpdate = now;
-            Position = p;
-        });
+            if (!IsFlashActive || IsScrubbing || !ShouldDispatchPosition()) return;
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (!IsFlashActive || IsScrubbing) return;
+                Position = p;
+            });
+        };
         _flashEngine.DurationChanged += d => _dispatcher.TryEnqueue(() => { if (IsFlashActive) Duration = d; });
         _flashEngine.PauseChanged += paused => _dispatcher.TryEnqueue(() => { if (IsFlashActive) IsPlaying = !paused; });
         _flashEngine.MediaLoaded += (media, start) =>
@@ -1689,6 +1696,41 @@ public partial class PlayerViewModel : ObservableObject
             else if (track.Type == "sub") SubtitleTracks.Add(track);
         }
         TracksChanged?.Invoke();
+    }
+
+    private bool ShouldDispatchPosition()
+    {
+        var now = Environment.TickCount64;
+        var prev = Volatile.Read(ref _lastPositionDispatchMs);
+        if (now - prev < 200) return false;
+        return Interlocked.CompareExchange(ref _lastPositionDispatchMs, now, prev) == prev;
+    }
+
+    public void RefreshAdjacentForCurrent() => _ = RefreshAdjacentAsync(_currentPlayingMedia);
+
+    private async Task BackfillMediaMetadataAsync(QQPlayer.Data.Entities.MediaFile media)
+    {
+        try
+        {
+            var details = await Task.Run(() => _manager.GetMediaDetails()).ConfigureAwait(false);
+            var dur = details.Duration > 0 ? details.Duration : (double?)null;
+            var w = details.Width > 0 ? details.Width : (int?)null;
+            var h = details.Height > 0 ? details.Height : (int?)null;
+            var vc = string.IsNullOrWhiteSpace(details.VideoCodec) || details.VideoCodec == "未知" ? null : details.VideoCodec;
+            var ac = string.IsNullOrWhiteSpace(details.AudioCodec) || details.AudioCodec == "未知" ? null : details.AudioCodec;
+            if (dur is null && w is null && h is null && vc is null && ac is null) return;
+
+            if (media.Duration is null or <= 0 && dur is > 0) media.Duration = dur;
+            if (media.Width is null or <= 0 && w is > 0) media.Width = w;
+            if (media.Height is null or <= 0 && h is > 0) media.Height = h;
+            if (string.IsNullOrWhiteSpace(media.VideoCodec) && vc is not null) media.VideoCodec = vc;
+            if (string.IsNullOrWhiteSpace(media.AudioCodec) && ac is not null) media.AudioCodec = ac;
+
+            await _library.UpdateMediaMetadataAsync(media.Id, dur, w, h, vc, ac).ConfigureAwait(false);
+        }
+        catch
+        {
+        }
     }
 
     private async Task RefreshAdjacentAsync(QQPlayer.Data.Entities.MediaFile? media)

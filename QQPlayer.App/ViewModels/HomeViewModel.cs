@@ -53,14 +53,20 @@ public partial class LibraryCardViewModel : ObservableObject
         ? Microsoft.UI.Xaml.Visibility.Visible
         : Microsoft.UI.Xaml.Visibility.Collapsed;
 
+    private static Microsoft.UI.Xaml.Media.Brush? s_jfBadgeBg;
+    private static Microsoft.UI.Xaml.Media.Brush? s_defaultBadgeBg;
+    private static Microsoft.UI.Xaml.Media.Brush? s_jfBadgeBorder;
+    private static Microsoft.UI.Xaml.Media.Brush? s_defaultBadgeBorder;
+
     public Microsoft.UI.Xaml.Media.Brush BadgeBackground
     {
         get
         {
-            if (IsJellyfin) return new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 164, 220));
+            if (IsJellyfin)
+                return s_jfBadgeBg ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 164, 220));
             if (Application.Current?.Resources.TryGetValue("AccentSubtleBrush", out var b) == true && b is Microsoft.UI.Xaml.Media.Brush brush)
                 return brush;
-            return new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(24, 99, 102, 241));
+            return s_defaultBadgeBg ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(24, 99, 102, 241));
         }
     }
 
@@ -68,10 +74,11 @@ public partial class LibraryCardViewModel : ObservableObject
     {
         get
         {
-            if (IsJellyfin) return new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(60, 0, 164, 220));
+            if (IsJellyfin)
+                return s_jfBadgeBorder ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(60, 0, 164, 220));
             if (Application.Current?.Resources.TryGetValue("AccentSubtleBorderBrush", out var b) == true && b is Microsoft.UI.Xaml.Media.Brush brush)
                 return brush;
-            return new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(48, 99, 102, 241));
+            return s_defaultBadgeBorder ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(48, 99, 102, 241));
         }
     }
 
@@ -113,9 +120,12 @@ public partial class LibraryContinueWatchingGroupViewModel : ObservableObject
         ? Microsoft.UI.Xaml.Visibility.Visible
         : Microsoft.UI.Xaml.Visibility.Collapsed;
 
+    private static Microsoft.UI.Xaml.Media.Brush? s_jfGroupBadgeBg;
+    private static Microsoft.UI.Xaml.Media.Brush? s_localGroupBadgeBg;
+
     public Microsoft.UI.Xaml.Media.Brush BadgeBackground => IsJellyfin
-        ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 164, 220))
-        : new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(24, 99, 102, 241));
+        ? (s_jfGroupBadgeBg ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 164, 220)))
+        : (s_localGroupBadgeBg ??= new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(24, 99, 102, 241)));
 
     public ObservableCollection<LibraryItemViewModel> Items { get; } = new();
 
@@ -156,6 +166,7 @@ public partial class HomeViewModel : ObservableObject
     private readonly DispatcherQueue _dispatcher;
     private CancellationTokenSource? _reloadCts;
     private int _loadRunning;
+    private int _loadGeneration;
 
     public ObservableCollection<LibraryCardViewModel> Libraries { get; } = new();
     public ObservableCollection<FavoriteFolderCardViewModel> FavoriteFolders { get; } = new();
@@ -262,10 +273,16 @@ public partial class HomeViewModel : ObservableObject
     public async Task LoadAsync()
     {
         if (Interlocked.Exchange(ref _loadRunning, 1) == 1) return;
+        var generation = Interlocked.Increment(ref _loadGeneration);
         IsLoading = true;
         try
         {
-            var summaries = await _library.GetLibrarySummariesWithContinueWatchingAsync(continueWatchingTake: 10);
+            var summariesTask = _library.GetLibrarySummariesWithContinueWatchingAsync(continueWatchingTake: 10);
+            var favSummariesTask = _library.GetFavoriteFolderSummariesAsync();
+            await Task.WhenAll(summariesTask, favSummariesTask);
+            var summaries = await summariesTask;
+            var favSummaries = await favSummariesTask;
+
             var cardList = new List<LibraryCardViewModel>();
             var groupList = new List<LibraryContinueWatchingGroupViewModel>();
             var totalFiles = 0;
@@ -297,47 +314,23 @@ public partial class HomeViewModel : ObservableObject
                 }
             }
 
-            // Also check Jellyfin if connected
-            if (_jellyfin.IsConnected)
+            if (_jellyfin.IsConnected && _jellyfin.TryGetCachedViews() is { } cachedViews)
             {
-                try
+                foreach (var v in cachedViews)
                 {
-                    var views = await _jellyfin.GetViewsAsync();
-                    foreach (var v in views)
+                    cardList.Add(new LibraryCardViewModel
                     {
-                        cardList.Add(new LibraryCardViewModel
-                        {
-                            Id = 0,
-                            Name = v.Name,
-                            IsJellyfin = true,
-                            JellyfinViewId = v.Id
-                        });
-                    }
-
-                    var jfContinue = await _jellyfin.GetResumeAsync(parentId: null);
-                    if (jfContinue.Count > 0)
-                    {
-                        var jfGroup = new LibraryContinueWatchingGroupViewModel
-                        {
-                            LibraryId = 0,
-                            LibraryName = "Jellyfin 正在播放",
-                            IsJellyfin = true
-                        };
-                        var jfItems = jfContinue.Select(ToJellyfinLibraryItem);
-                        jfGroup.SetItems(jfItems.Select(item => new LibraryItemViewModel(item)));
-                        groupList.Add(jfGroup);
-                    }
-                }
-                catch
-                {
+                        Id = 0,
+                        Name = v.Name,
+                        IsJellyfin = true,
+                        JellyfinViewId = v.Id
+                    });
                 }
             }
 
             ReplaceIfChanged(Libraries, cardList, (a, b) =>
                 a.Id == b.Id && a.Name == b.Name && a.MediaCount == b.MediaCount && a.IsJellyfin == b.IsJellyfin);
 
-            // Favorite Folders (收藏夹)
-            var favSummaries = await _library.GetFavoriteFolderSummariesAsync();
             var favList = favSummaries.Select(f => new FavoriteFolderCardViewModel
             {
                 Id = f.Id,
@@ -363,11 +356,70 @@ public partial class HomeViewModel : ObservableObject
             StatsSummary = TotalLibraryCount > 0
                 ? $"{TotalLibraryCount} 个媒体库 · {TotalMediaCount} 部影片"
                 : "尚未添加媒体库";
+
+            if (_jellyfin.IsConnected)
+                _ = LoadJellyfinOverlayAsync(generation);
         }
         finally
         {
             IsLoading = false;
             Interlocked.Exchange(ref _loadRunning, 0);
+        }
+    }
+
+    private async Task LoadJellyfinOverlayAsync(int generation)
+    {
+        try
+        {
+            var viewsTask = _jellyfin.GetViewsAsync();
+            var resumeTask = _jellyfin.GetResumeAsync(parentId: null);
+            await Task.WhenAll(viewsTask, resumeTask).ConfigureAwait(false);
+            var views = await viewsTask;
+            var jfContinue = await resumeTask;
+
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (generation != Volatile.Read(ref _loadGeneration)) return;
+
+                var nextLibs = Libraries.Where(c => !c.IsJellyfin).ToList();
+                foreach (var v in views)
+                {
+                    nextLibs.Add(new LibraryCardViewModel
+                    {
+                        Id = 0,
+                        Name = v.Name,
+                        IsJellyfin = true,
+                        JellyfinViewId = v.Id
+                    });
+                }
+                ReplaceIfChanged(Libraries, nextLibs, (a, b) =>
+                    a.Id == b.Id && a.Name == b.Name && a.MediaCount == b.MediaCount && a.IsJellyfin == b.IsJellyfin);
+
+                var nextGroups = ContinueWatchingGroups.Where(g => !g.IsJellyfin).ToList();
+                if (jfContinue.Count > 0)
+                {
+                    var jfGroup = new LibraryContinueWatchingGroupViewModel
+                    {
+                        LibraryId = 0,
+                        LibraryName = "Jellyfin 正在播放",
+                        IsJellyfin = true
+                    };
+                    var jfItems = jfContinue.Select(ToJellyfinLibraryItem);
+                    jfGroup.SetItems(jfItems.Select(item => new LibraryItemViewModel(item)));
+                    nextGroups.Add(jfGroup);
+                }
+                ReplaceContinueWatching(nextGroups);
+
+                TotalLibraryCount = Libraries.Count;
+                HasAnyLibraries = Libraries.Count > 0;
+                HasAnyContinueWatching = ContinueWatchingGroups.Count > 0;
+                StatsSummary = TotalLibraryCount > 0
+                    ? $"{TotalLibraryCount} 个媒体库 · {TotalMediaCount} 部影片"
+                    : "尚未添加媒体库";
+            });
+        }
+        catch
+        {
         }
     }
 

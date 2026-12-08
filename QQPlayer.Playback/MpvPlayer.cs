@@ -153,6 +153,7 @@ public sealed class MpvPlayer : IDisposable
 
     private void HandleFileLoaded()
     {
+        try { _mpv.SetPropertyString("start", "none"); } catch { }
         if (_pendingSeek is { } s)
         {
             _pendingSeek = null;
@@ -211,9 +212,24 @@ public sealed class MpvPlayer : IDisposable
     /// <summary>Starts playback; seek to <paramref name="startPosition"/> seconds when given.</summary>
     public void Load(string filePath, double? startPosition = null)
     {
-        if (_state is PlaybackState.Playing or PlaybackState.Paused)
-            _mpv.Command("stop");
-        _pendingSeek = startPosition is > 0 ? startPosition : null;
+        if (startPosition is > 0)
+        {
+            try
+            {
+                _mpv.SetPropertyString("start",
+                    startPosition.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+                _pendingSeek = null;
+            }
+            catch
+            {
+                _pendingSeek = startPosition;
+            }
+        }
+        else
+        {
+            try { _mpv.SetPropertyString("start", "none"); } catch { }
+            _pendingSeek = null;
+        }
         _endedFired = false;
         _mpv.StartEventPump();
         if (filePath.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
@@ -227,7 +243,8 @@ public sealed class MpvPlayer : IDisposable
         try
         {
             _mpv.SetPropertyFlag("pause", false);
-            _mpv.Command("loadfile", filePath, "replace");
+            if (_mpv.TryCommandAsync("loadfile", filePath, "replace") < 0)
+                throw new InvalidOperationException("loadfile command failed");
             SetState(PlaybackState.Playing);
         }
         catch (InvalidOperationException ex)
@@ -465,8 +482,46 @@ public sealed class MpvPlayer : IDisposable
 
     public IReadOnlyList<MediaTrack> GetTracks()
     {
+        var json = _mpv.GetPropertyString("track-list");
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    var list = new List<MediaTrack>(doc.RootElement.GetArrayLength());
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        var type = el.TryGetProperty("type", out var tProp) && tProp.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? tProp.GetString() ?? string.Empty
+                            : string.Empty;
+                        var id = el.TryGetProperty("id", out var idProp) && idProp.TryGetInt32(out var parsedId)
+                            ? parsedId
+                            : 0;
+                        var lang = el.TryGetProperty("lang", out var lProp) && lProp.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? lProp.GetString()
+                            : null;
+                        var title = el.TryGetProperty("title", out var tiProp) && tiProp.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? tiProp.GetString()
+                            : null;
+                        var selected = el.TryGetProperty("selected", out var sProp) && sProp.ValueKind == System.Text.Json.JsonValueKind.True;
+                        var external = el.TryGetProperty("external-filename", out var eProp) && eProp.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? eProp.GetString()
+                            : null;
+                        list.Add(new MediaTrack(id, type, lang, title, selected, external));
+                    }
+                    return list;
+                }
+            }
+            catch
+            {
+                // Fall back to property-by-index queries if track-list JSON parsing fails.
+            }
+        }
+
         var count = _mpv.GetPropertyInt64("track-list/count") ?? 0;
-        var list = new List<MediaTrack>((int)count);
+        var fallback = new List<MediaTrack>((int)count);
         for (var i = 0; i < count; i++)
         {
             var type = _mpv.GetPropertyString($"track-list/{i}/type") ?? string.Empty;
@@ -475,9 +530,9 @@ public sealed class MpvPlayer : IDisposable
             var title = _mpv.GetPropertyString($"track-list/{i}/title");
             var selected = _mpv.GetPropertyFlag($"track-list/{i}/selected") ?? false;
             var external = _mpv.GetPropertyString($"track-list/{i}/external-filename");
-            list.Add(new MediaTrack(id, type, lang, title, selected, external));
+            fallback.Add(new MediaTrack(id, type, lang, title, selected, external));
         }
-        return list;
+        return fallback;
     }
 
     public void SetAudioTrack(int id) => _mpv.SetPropertyString("aid", id.ToString());

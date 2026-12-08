@@ -1053,7 +1053,10 @@ public sealed class MediaLibraryService : IAsyncDisposable
     /// Gets existing MediaFile or registers a new standalone/library media file record for direct playback,
     /// enabling playback history and resume point persistence even for external files.
     /// </summary>
-    public async Task<MediaFile?> GetOrCreateMediaByPathAsync(string path, CancellationToken ct = default)
+    public Task<MediaFile?> GetOrCreateMediaByPathAsync(string path, CancellationToken ct = default) =>
+        GetOrCreateMediaByPathAsync(path, probeMetadata: true, ct);
+
+    public async Task<MediaFile?> GetOrCreateMediaByPathAsync(string path, bool probeMetadata, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
         var existing = await GetMediaByPathAsync(path, ct);
@@ -1093,7 +1096,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
                 media.AudioCodec = swf.AudioCodec;
             }
         }
-        else if (_probe is not null)
+        else if (probeMetadata && _probe is not null)
         {
             try
             {
@@ -1123,6 +1126,45 @@ public sealed class MediaLibraryService : IAsyncDisposable
         {
             return await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(x => x.PathKey == key, ct);
         }
+    }
+
+    public async Task UpdateMediaMetadataAsync(int mediaId, double? duration, int? width, int? height,
+        string? videoCodec, string? audioCodec, CancellationToken ct = default)
+    {
+        if (mediaId <= 0) return;
+        await using var db = _dbFactory();
+        var media = await db.MediaFiles.FirstOrDefaultAsync(x => x.Id == mediaId, ct);
+        if (media is null) return;
+
+        var changed = false;
+        if ((media.Duration is null or <= 0) && duration is > 0 && double.IsFinite(duration.Value))
+        {
+            media.Duration = duration;
+            changed = true;
+        }
+        if ((media.Width is null or <= 0) && width is > 0)
+        {
+            media.Width = width;
+            changed = true;
+        }
+        if ((media.Height is null or <= 0) && height is > 0)
+        {
+            media.Height = height;
+            changed = true;
+        }
+        if (string.IsNullOrWhiteSpace(media.VideoCodec) && !string.IsNullOrWhiteSpace(videoCodec))
+        {
+            media.VideoCodec = videoCodec;
+            changed = true;
+        }
+        if (string.IsNullOrWhiteSpace(media.AudioCodec) && !string.IsNullOrWhiteSpace(audioCodec))
+        {
+            media.AudioCodec = audioCodec;
+            changed = true;
+        }
+
+        if (changed)
+            await db.SaveChangesAsync(ct);
     }
 
     /// <summary>Previous/next file in the same directory, ordered naturally by file name.</summary>
@@ -1219,19 +1261,25 @@ public sealed class MediaLibraryService : IAsyncDisposable
             var directory = Path.GetDirectoryName(fullPath);
             if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return new List<MediaFile>();
 
-            var files = Directory.EnumerateFiles(directory)
+            var files = await Task.Run(() => Directory.EnumerateFiles(directory)
                 .Where(MediaFilePolicy.IsSupportedFile)
                 .OrderBy(f => Path.GetFileName(f), NaturalStringComparer.Instance)
-                .ToList();
+                .ToList(), ct).ConfigureAwait(false);
 
-            var dirKey = DirectoryKey(directory);
-            await using var db = _dbFactory();
-            var indexed = await db.MediaFiles.AsNoTracking()
-                .Where(m => m.Directory.ToLower() == dirKey)
-                .ToListAsync(ct);
-            var byKey = indexed
-                .GroupBy(m => m.PathKey, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var fileKeys = files.Select(NormalizeFileKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var byKey = new Dictionary<string, MediaFile>(fileKeys.Count, StringComparer.OrdinalIgnoreCase);
+            if (fileKeys.Count > 0)
+            {
+                await using var db = _dbFactory();
+                foreach (var chunk in fileKeys.Chunk(500))
+                {
+                    var rows = await db.MediaFiles.AsNoTracking()
+                        .Where(m => chunk.Contains(m.PathKey))
+                        .ToListAsync(ct);
+                    foreach (var row in rows)
+                        byKey.TryAdd(row.PathKey, row);
+                }
+            }
 
             var result = new List<MediaFile>(files.Count);
             foreach (var file in files)
@@ -1261,7 +1309,7 @@ public sealed class MediaLibraryService : IAsyncDisposable
         var fraction = m.History is null
             ? 0
             : ResumePolicy.GetProgressFraction(m.History.Position, m.History.Duration);
-        var thumbPath = m.Thumbnail is not null && File.Exists(m.Thumbnail.Path) ? m.Thumbnail.Path : null;
+        var thumbPath = !string.IsNullOrWhiteSpace(m.Thumbnail?.Path) ? m.Thumbnail!.Path : null;
         return new LibraryItem(
             m.Id, m.Path, m.FileName, TitleCleaner.Clean(m.FileName), m.Ext,
             m.Duration, m.Width, m.Height, fraction, m.History?.Completed ?? false, thumbPath);

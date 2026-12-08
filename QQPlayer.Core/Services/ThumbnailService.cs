@@ -23,7 +23,9 @@ public sealed class ThumbnailService
     }
 
     /// <summary>Cache-relative file name for a media id.</summary>
-    public string GetThumbnailPath(int mediaId) => Path.Combine(_cacheDir, $"{mediaId}.png");
+    public string GetThumbnailPath(int mediaId) => Path.Combine(_cacheDir, $"{mediaId}.jpg");
+
+    private string GetLegacyPngPath(int mediaId) => Path.Combine(_cacheDir, $"{mediaId}.png");
 
     /// <summary>Path of an existing thumbnail row, or null.</summary>
     public async Task<string?> GetExistingAsync(int mediaId, CancellationToken ct = default)
@@ -65,7 +67,7 @@ public sealed class ThumbnailService
             if (extractor is null) return null;
 
             var output = GetThumbnailPath(mediaId);
-            var temp = Path.Combine(_cacheDir, $".{mediaId}.{Guid.NewGuid():N}.tmp.png");
+            var temp = Path.Combine(_cacheDir, $".{mediaId}.{Guid.NewGuid():N}.tmp.jpg");
             try
             {
                 var ok = extractor.ExtractThumbnail(videoPath, temp);
@@ -156,6 +158,8 @@ public sealed class ThumbnailService
             {
                 var file = GetThumbnailPath(mediaId);
                 if (File.Exists(file)) File.Delete(file);
+                var legacy = GetLegacyPngPath(mediaId);
+                if (File.Exists(legacy)) File.Delete(legacy);
             }
             catch (Exception ex)
             {
@@ -182,6 +186,8 @@ public sealed class ThumbnailService
             {
                 var file = GetThumbnailPath(id);
                 if (File.Exists(file)) File.Delete(file);
+                var legacy = GetLegacyPngPath(id);
+                if (File.Exists(legacy)) File.Delete(legacy);
             }
             catch (Exception ex)
             {
@@ -197,7 +203,8 @@ public sealed class ThumbnailService
         await using (var db = _dbFactory())
             live = (await db.MediaFiles.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
 
-        foreach (var file in Directory.EnumerateFiles(_cacheDir, "*.png"))
+        foreach (var file in Directory.EnumerateFiles(_cacheDir, "*.jpg")
+                     .Concat(Directory.EnumerateFiles(_cacheDir, "*.png")))
         {
             ct.ThrowIfCancellationRequested();
             var name = Path.GetFileNameWithoutExtension(file);

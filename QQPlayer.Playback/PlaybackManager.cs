@@ -156,20 +156,15 @@ public sealed class PlaybackManager : IDisposable
         {
             token.ThrowIfCancellationRequested();
             StopSaveTimer();
-            await PersistProgressAsync(CancellationToken.None);
-            await DrainProgressWritesAsync(token);
+            _ = PersistProgressAsync(CancellationToken.None);
             CurrentMedia = media;
             _activeStore = store ?? (media.Id > 0 ? _localHistory : null);
             _activeKey = progressKey ?? (media.Id > 0 ? media.Id.ToString() : null);
             _lastKnownPosition = startPosition;
             _lastKnownDuration = media.Duration ?? 0;
 
-            if (_activeStore is not null && _activeKey is not null)
-            {
-                try { await _activeStore.OnPlaybackStartedAsync(_activeKey, startPosition, token); }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                catch (Exception ex) { _logger?.LogWarning(ex, "Progress start report failed"); }
-            }
+            var startedStore = _activeStore;
+            var startedKey = _activeKey;
 
             token.ThrowIfCancellationRequested();
             _pendingReadySessionId = sessionId;
@@ -178,6 +173,13 @@ public sealed class PlaybackManager : IDisposable
             PlaybackActivityChanged?.Invoke();
             _player.Load(media.Path, startPosition);
             _player.Play();
+
+            if (startedStore is not null && startedKey is not null)
+            {
+                _ = QueueProgressWrite(
+                    () => startedStore.OnPlaybackStartedAsync(startedKey, startPosition, CancellationToken.None),
+                    "Progress start report failed");
+            }
             token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
